@@ -1,0 +1,33 @@
+# ---- Python / FastAPI ----
+__pycache__/
+*.py[cod]
+.venv/
+.env
+
+# ---- UI (future) ----
+node_modules/
+
+# ---- Docker / Misc ----
+*.log
+.DS_Store
+
+# ---- n8n / MLflow local data ----
+n8n_data/
+mlruns/
+
+# ---- Runtime data (mounted / ephemeral) ----
+assets/inbox/
+assets/tmp/
+assets/processed/
+
+# ---- DVC internals (keep tracked pointers, ignore internals) ----
+.dvc/
+.dvcignore
+
+# ---- DVC-tracked real data (Git should NOT track these raw files/dirs) ----
+assets/automotive_types.yaml
+assets/reqs.jsonl
+assets/tests.jsonl
+assets/indexes/
+
+# IMPORTANT: do NOT ignore *.dvc files (they must stay in Git)

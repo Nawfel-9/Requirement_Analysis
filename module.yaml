@@ -1,0 +1,50 @@
+name: localfirst-req-rag-tests
+version: 0.1.0
+description: >
+  Local-first platform with 3 agents (A: ingestion/structuration, B: RAG Q/A,
+  C: test generation/traceability) and n8n for batch orchestration.
+
+entrypoints:
+  api_base_url: "http://localhost:8000"
+  ui_base_url: "http://localhost:5173"   # placeholder if you add a dev server later
+paths:
+  api_src: "./api"
+  ui_src: "./ui"
+  assets_dir: "./assets"
+  vector_store_dir: "./assets/indexes"   # FAISS files live here
+  cache_dir: "./assets/cache"
+dependencies:
+  system:
+    - docker >= 24.0
+    - docker-compose >= 2.20
+  python:
+    version: "3.11"
+    pip:
+      - fastapi==0.114.1
+      - uvicorn[standard]==0.30.6
+      - pydantic==2.9.2
+      - python-dotenv==1.0.1
+      - faiss-cpu==1.8.0.post1        # in-process FAISS (no extra service)
+      - numpy==1.26.4
+      - httpx==0.27.2
+  models:
+    llm:
+      provider: "ollama"
+      model: "${MODEL:-llama3.1:8b}"
+    embedding:
+      provider: "ollama"
+      model: "${EMBED_MODEL:-nomic-embed-text}"
+runtime:
+  gpu: true
+  no_data_egress: true
+  env:
+    - MODEL
+    - EMBED_MODEL
+    - STORAGE_DIR
+contracts:
+  healthcheck: "GET /health -> {status: 'ok'}"
+  version: "GET /version -> {name, version, build}"
+  config: "GET /config -> {model, embed_model, storage_dir}"
+notes:
+  - "n8n is only for ingestion/indexing/test-generation batch pipelines; not used in low-latency Q/A loop."
+  - "Citation fidelity >=95%, REQ→TEST coverage >=90%, local execution only."

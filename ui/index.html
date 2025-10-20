@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Req RAG Console</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: #0b1220; color: #e5e7eb; }
+    .wrap { max-width: 920px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 14px; padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+    .row { display: grid; grid-template-columns: 1fr 220px 220px 140px; gap: 12px; }
+    .row + .row { margin-top: 10px; }
+    label { font-size: 12px; color: #93c5fd; }
+    input[type="text"], input[type="number"], input[type="url"] {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #374151; background: #0f172a; color: #e5e7eb;
+    }
+    .controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+    .btn {
+      background: #2563eb; color: white; border: none; padding: 10px 14px; border-radius: 10px; cursor: pointer;
+    }
+    .btn:disabled { opacity: .6; cursor: default; }
+    .muted { color: #9ca3af; font-size: 12px; }
+    .answer { white-space: pre-wrap; background: #0f172a; border: 1px solid #1f2937; border-radius: 12px; padding: 12px; }
+    .grid { display: grid; gap: 10px; }
+    .cite { background: #0f172a; border: 1px solid #1f2937; border-radius: 12px; padding: 10px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid #1f2937; font-size: 12px; color:#d1d5db; }
+    .ok { color:#22c55e; border-color:#14532d; }
+    .warn { color:#f59e0b; border-color:#4a3200; }
+    .bad { color:#ef4444; border-color:#3f1515; }
+    hr { border: 0; border-top: 1px solid #1f2937; margin: 16px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>Requirements RAG Console</h2>
+      <p class="muted">Ask questions against your indexed requirements. Results include citations with anchors and confidence.</p>
+
+      <div class="row">
+        <div>
+          <label>Question</label>
+          <input id="q" type="text" placeholder="What are the HMI interface requirements?" />
+        </div>
+        <div>
+          <label>Top-K</label>
+          <input id="topk" type="number" min="1" max="10" value="3" />
+        </div>
+        <div>
+          <label>Min confidence (0..1)</label>
+          <input id="minc" type="number" min="0" max="1" step="0.05" value="0" />
+        </div>
+        <div>
+          <label>Use LLM</label>
+          <div class="controls">
+            <input id="use-llm" type="checkbox" checked />
+          </div>
+        </div>
+      </div>
+
+      <div class="row" style="grid-template-columns: 1fr 240px;">
+        <div>
+          <label>Backend URL</label>
+          <input id="api" type="url" value="http://localhost:8000" />
+        </div>
+        <div class="controls">
+          <button id="ask" class="btn">Ask</button>
+          <span id="status" class="muted"></span>
+        </div>
+      </div>
+
+      <hr />
+
+      <div id="out"></div>
+    </div>
+  </div>
+
+  <script>
+    const el = id => document.getElementById(id);
+    const askBtn = el('ask');
+    const out = el('out');
+
+    function confClass(c) {
+      if (c >= 0.7) return 'pill ok';
+      if (c >= 0.4) return 'pill warn';
+      return 'pill bad';
+    }
+
+    askBtn.addEventListener('click', async () => {
+      const api = el('api').value.replace(/\/+$/, '');
+      const q = el('q').value.trim();
+      const top_k = Number(el('topk').value || 3);
+      const min_confidence = Number(el('minc').value || 0);
+      const use_llm = el('use-llm').checked;
+
+      out.innerHTML = '';
+      el('status').textContent = '';
+      if (!q) { el('status').textContent = 'Please enter a question.'; return; }
+
+      askBtn.disabled = true; el('status').textContent = 'Thinking...';
+
+      try {
+        const r = await fetch(`${api}/qa`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ query: q, top_k, use_llm, min_confidence })
+        });
+
+        const data = await r.json().catch(() => ({}));
+
+        if (!r.ok) {
+          throw new Error(data?.detail || `HTTP ${r.status}`);
+        }
+        if (data.error) {
+          throw new Error(data.error);
+        }
+
+        // Answer
+        const answer = document.createElement('div');
+        answer.className = 'answer';
+        answer.textContent = data.answer || '(No LLM answer requested or no confident context.)';
+        out.appendChild(answer);
+
+        // Citations
+        const citesWrap = document.createElement('div');
+        citesWrap.className = 'grid';
+        const h = document.createElement('h3'); h.textContent = 'Citations';
+        out.appendChild(document.createElement('hr'));
+        out.appendChild(h);
+
+        (data.citations || []).forEach(c => {
+          const d = document.createElement('div');
+          d.className = 'cite';
+          d.innerHTML = `
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+              <strong>${c.id || '(unknown id)'}</strong>
+              <span class="${confClass(c.confidence || 0)}">conf: ${(c.confidence ?? 0).toFixed(2)}</span>
+            </div>
+            <div class="muted" style="margin:6px 0 8px 0;">anchor: ${
+              c.anchor ? `${c.anchor.kind} ${c.anchor.value}` : 'n/a'
+            } • distance: ${typeof c.distance === 'number' ? c.distance.toFixed(4) : 'n/a'}</div>
+            <div>${c.snippet || ''}</div>
+          `;
+          citesWrap.appendChild(d);
+        });
+        out.appendChild(citesWrap);
+
+        // Raw matches (optional debugging)
+        if ((data.matches || []).length) {
+          const hh = document.createElement('h3'); hh.textContent = 'Matches (debug)';
+          out.appendChild(document.createElement('hr'));
+          out.appendChild(hh);
+
+          const pre = document.createElement('pre');
+          pre.className = 'answer';
+          pre.textContent = JSON.stringify(data.matches, null, 2);
+          out.appendChild(pre);
+        }
+
+        el('status').textContent = 'Done.';
+      } catch (e) {
+        el('status').textContent = e.message || 'Request failed';
+      } finally {
+        askBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
