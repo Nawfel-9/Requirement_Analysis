@@ -16,6 +16,7 @@ n8n_data/
 mlruns/
 
 # ---- Runtime data (mounted / ephemeral) ----
+assets/indexes/
 assets/inbox/
 assets/tmp/
 assets/processed/
