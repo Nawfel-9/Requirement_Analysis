@@ -11,7 +11,6 @@ Progress log for a plug-and-play AI assistant that ingests specs, indexes requir
 ## Snapshot (Nov 2025)
 - ✅ Core FastAPI service with ingestion, indexing, and QA endpoints.
 - ✅ Local Ollama stack wired through Docker Compose (models configurable via `.env`).
-- ✅ n8n workflow runner shares the same assets volume for batch jobs.
 - ✅ MLflow server + DVC metadata logging added for reproducible experiments.
 - 🚧 Makerkit UI scaffolded (Next.js monorepo) but not yet integrated with the API.
 
@@ -21,7 +20,7 @@ Progress log for a plug-and-play AI assistant that ingests specs, indexes requir
 
 **Phase 0 – Scaffolding**
 - Repository layout locked (`api/`, `assets/`, `makerkit-ui/`).
-- Docker Compose spins up API, Ollama, n8n, and MLflow with shared volumes.
+- Docker Compose spins up API, Ollama, and MLflow with shared volumes.
 - `.env.example` now documents every required knob for zero-guess bootstrapping.
 
 **Phase 1 – Agent A (Ingestion)**
@@ -30,8 +29,8 @@ Progress log for a plug-and-play AI assistant that ingests specs, indexes requir
 - Requirements are classified (lexicon-driven) and appended to session-scoped `reqs.jsonl`.
 - New `session.py` guarantees isolated storage per session/conversation.
 
-**Phase 2 – Automation Hooks**
-- n8n mounts `/data` to orchestrate batch ingestion from `assets/inbox` → `processed`.
+**Phase 2 – Automation Hooks (sunset)**
+- Earlier n8n-based experiments were removed; future automation will rely on lightweight scripts instead.
 - DVC pointers (`reqs.jsonl.dvc`, `tests.jsonl.dvc`) keep large artifacts out of Git.
 
 **Phase 3 – Agent B (RAG QA)**
@@ -53,7 +52,6 @@ Progress log for a plug-and-play AI assistant that ingests specs, indexes requir
 | Assets store   | ✅ Stable | Mounted into containers; sessions tracked under `/data/sessions` |
 | DVC tracking   | ✅ Stable | JSONL datasets referenced via `.dvc` files; raw data ignored |
 | MLflow server  | ✅ Stable | Optional via compose; ingestion runs auto-logged |
-| n8n workflows  | ⚙️ In progress | Basic folder automation in place, more recipes TBD |
 | Makerkit UI    | 🚧 Planned | Next.js repo checked in, awaiting API wiring |
 
 ---
@@ -67,7 +65,7 @@ Progress log for a plug-and-play AI assistant that ingests specs, indexes requir
 
 ## Quick Links
 - `.env.example` → copy to `.env` for local runs (controls MLflow/DVC toggles).
-- `docker-compose.yml` → single command to boot API + Ollama + n8n + MLflow.
+- `docker-compose.yml` → single command to boot API + Ollama + MLflow.
 - `assets/` → live data volume; `.dvc` files capture hashes for reproducibility.
 - `makerkit-ui/` → future Next.js front-end (plug-and-play but currently dormant).
 

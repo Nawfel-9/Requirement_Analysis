@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useState, FormEvent, ChangeEvent } from 'react';
+import { useEffect, useState, FormEvent, ChangeEvent, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 // ---------- Types ----------
 type Anchor = { kind: string; value: number };
 type Citation = { rank: number; id?: string; snippet?: string; anchor?: Anchor | null; distance?: number; confidence?: number };
 type ChatMessage = { id: number; role: 'user' | 'assistant'; content: string; citations?: Citation[] };
-type ConversationMeta = { id: string; title: string; createdAt: number };
+type ConversationMeta = { id: string; title: string; createdAt: number; fileName?: string; ready?: boolean };
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
 
@@ -17,16 +17,36 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_PUBLIC_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
+function generateConversationId() {
+  return (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function deriveTitleFromFile(name: string) {
+  const trimmed = name.replace(/\.[^/.]+$/, '').trim();
+  return trimmed.length ? trimmed : 'Conversation';
+}
+
 // ---------- Helpers: conversations in localStorage ----------
 function lsKey(sessionId: string) {
   return `reqrag:conversations:${sessionId}`;
 }
+function normalizeConversationMeta(raw: any): ConversationMeta {
+  const id = typeof raw?.id === 'string' && raw.id ? raw.id : generateConversationId();
+  const title = typeof raw?.title === 'string' && raw.title.trim().length ? raw.title.trim() : 'Conversation';
+  const createdAt = typeof raw?.createdAt === 'number' ? raw.createdAt : Date.now();
+  const fileName = typeof raw?.fileName === 'string' && raw.fileName ? raw.fileName : undefined;
+  const ready = typeof raw?.ready === 'boolean' ? raw.ready : true;
+  return { id, title, createdAt, fileName, ready };
+}
+
 function loadConversations(sessionId: string): ConversationMeta[] {
   try {
     const raw = localStorage.getItem(lsKey(sessionId));
     if (!raw) return [];
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
+    return Array.isArray(arr) ? arr.map(normalizeConversationMeta) : [];
   } catch {
     return [];
   }
@@ -34,11 +54,14 @@ function loadConversations(sessionId: string): ConversationMeta[] {
 function saveConversations(sessionId: string, list: ConversationMeta[]) {
   localStorage.setItem(lsKey(sessionId), JSON.stringify(list));
 }
-function newConversationMeta(): ConversationMeta {
-  const id = (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return { id, title: 'Conversation', createdAt: Date.now() };
+function buildConversationMetaFromFile(fileName: string): ConversationMeta {
+  return {
+    id: generateConversationId(),
+    title: deriveTitleFromFile(fileName),
+    createdAt: Date.now(),
+    fileName,
+    ready: false,
+  };
 }
 
 // ---------- Component ----------
@@ -51,22 +74,43 @@ export default function HomePage() {
   // Conversations
   const [convs, setConvs] = useState<ConversationMeta[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
+  const currentConv = convs.find(c => c.id === convId) ?? null;
+  const ready = !!currentConv?.ready;
 
   // Upload / Confirm
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [fileLabel, setFileLabel] = useState('');
   const [canConfirm, setCanConfirm] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [status, setStatus] = useState('');
-  const [ready, setReady] = useState(false);
+  const [creatingNewConv, setCreatingNewConv] = useState(false);
 
   // Chat
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatByConv, setChatByConv] = useState<Record<string, ChatMessage[]>>({});
+  const activeMessages = convId ? chatByConv[convId] ?? [] : [];
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
 
   // Tests/export status
   const [exportStatus, setExportStatus] = useState('');
+  const currentFileName = file?.name || currentConv?.fileName || '';
+
+  const resetUploadState = ({ keepStatus = false }: { keepStatus?: boolean } = {}) => {
+    setFile(null);
+    setCanConfirm(false);
+    setCreatingNewConv(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (!keepStatus) setStatus('');
+  };
+
+  const appendMessage = (conversationId: string, message: ChatMessage) => {
+    setChatByConv(prev => {
+      const existing = prev[conversationId] ?? [];
+      return { ...prev, [conversationId]: [...existing, message] };
+    });
+  };
 
   // ---------- Session bootstrap ----------
   useEffect(() => {
@@ -92,28 +136,31 @@ export default function HomePage() {
     };
   }, []);
 
-  // Load or create first conversation once we have a session
+  // Load conversations once we have a session
   useEffect(() => {
-    if (!userId) return;
-    const list = loadConversations(userId);
-    if (list.length === 0) {
-      const meta = newConversationMeta();
-      const next = [meta];
-      setConvs(next);
-      setConvId(meta.id);
-      saveConversations(userId, next);
-    } else {
-      setConvs(list);
-      setConvId(list[0]?.id ?? null);
+    if (!userId) {
+      setConvs([]);
+      setConvId(null);
+      setChatByConv({});
+      resetUploadState();
+      setConfirming(false);
+      setStatus('');
+      setExportStatus('');
+      setRenaming(false);
+      setChatInput('');
+      setChatLoading(false);
+      return;
     }
-    // reset UI state on session switch
-    setFile(null);
-    setFileLabel('');
-    setCanConfirm(false);
+
+    const list = loadConversations(userId);
+    setConvs(list);
+    setConvId(list[0]?.id ?? null);
+    setChatByConv({});
+    resetUploadState();
     setConfirming(false);
     setStatus('');
-    setReady(false);
-    setChatMessages([]);
+    setExportStatus('');
+    setRenaming(false);
   }, [userId]);
 
   // ---------- Header helpers ----------
@@ -127,15 +174,12 @@ export default function HomePage() {
   // ---------- Conversation actions ----------
   function handleNewConversation() {
     if (!userId) return;
-    const meta = newConversationMeta();
-    const next = [meta, ...convs];
-    setConvs(next);
-    setConvId(meta.id);
-    saveConversations(userId, next);
-    // clear current UI state for fresh convo
-    setReady(false);
-    setChatMessages([]);
-    setStatus('New conversation created. Upload a file and confirm.');
+    resetUploadState({ keepStatus: true });
+    setStatus('Select a .pdf or .docx file to start a new conversation.');
+    setCreatingNewConv(true);
+    if (fileInputRef.current) {
+      fileInputRef.current.click();
+    }
   }
 
   async function handleDeleteConversation() {
@@ -145,14 +189,16 @@ export default function HomePage() {
     const next = convs.filter(c => c.id !== convId);
     const fallback = next[0]?.id || null;
     setConvs(next);
-    setConvId(fallback);
     saveConversations(userId, next);
+    setConvId(fallback);
+    setChatByConv(prev => {
+      const copy = { ...prev };
+      delete copy[convId];
+      return copy;
+    });
 
-    // Clear UI state
-    setReady(false);
-    setChatMessages([]);
+    resetUploadState({ keepStatus: true });
     setStatus('Conversation deleted on client side.');
-    setFile(null); setFileLabel(''); setCanConfirm(false);
 
     // Optional backend cleanup (if you add an endpoint)
     // We ignore errors if it doesn't exist yet.
@@ -166,33 +212,97 @@ export default function HomePage() {
     }
   }
 
+  function handleConversationSwitch(nextId: string | null) {
+    setConvId(nextId);
+    resetUploadState();
+    setRenaming(false);
+    setRenameValue('');
+  }
+
+  function beginRename() {
+    if (!currentConv) return;
+    setRenameValue(currentConv.title);
+    setRenaming(true);
+  }
+
+  function cancelRename() {
+    setRenaming(false);
+    setRenameValue('');
+  }
+
+  function submitRename(e: FormEvent) {
+    e.preventDefault();
+    if (!userId || !currentConv) return;
+    const nextTitle = renameValue.trim();
+    if (!nextTitle || nextTitle === currentConv.title) {
+      setRenaming(false);
+      return;
+    }
+    const next = convs.map(c => c.id === currentConv.id ? { ...c, title: nextTitle } : c);
+    setConvs(next);
+    saveConversations(userId, next);
+    setRenaming(false);
+  }
+
   // ---------- Upload/Confirm ----------
   function onFileChange(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null;
-    setReady(false);
-    setStatus('');
-    setCanConfirm(false);
     setFile(null);
-    setFileLabel('');
-    if (!f) return;
+    setCanConfirm(false);
+
+    if (!f) {
+      if (creatingNewConv) setStatus('File selection canceled.');
+      setCreatingNewConv(false);
+      return;
+    }
+
     if (!/\.pdf$|\.docx$/i.test(f.name)) {
       setStatus('Please choose a .pdf or .docx file.');
       e.target.value = '';
+      setCreatingNewConv(false);
       return;
     }
+
+    let targetConvId = convId;
+
+    if ((creatingNewConv || !targetConvId) && userId) {
+      const meta = buildConversationMetaFromFile(f.name);
+      const next = [meta, ...convs];
+      setConvs(next);
+      saveConversations(userId, next);
+      targetConvId = meta.id;
+      setConvId(meta.id);
+      setStatus('File selected for new conversation. Click Confirm to ingest.');
+    } else if (!targetConvId) {
+      setStatus('Select or create a conversation first.');
+      setCreatingNewConv(false);
+      return;
+    } else {
+      setStatus('File selected. Click Confirm to update this conversation.');
+    }
+
     setFile(f);
-    setFileLabel(f.name);
     setCanConfirm(true);
-    setStatus('File selected. Click Confirm.');
+    setCreatingNewConv(false);
   }
 
   async function onConfirm() {
     if (!userId || !convId || !file || !canConfirm) return;
 
+    const activeConvId = convId;
+    const fileName = file.name;
+    const prevMeta = convs.find(c => c.id === activeConvId) || null;
+    if (prevMeta?.ready) {
+      setConvs(prev => {
+        const next = prev.map(c => c.id === activeConvId ? { ...c, ready: false } : c);
+        saveConversations(userId, next);
+        return next;
+      });
+    }
+
     setConfirming(true);
-    setReady(false);
-    setChatMessages([]);
     setStatus('Ingestion in progress…');
+    setCanConfirm(false);
     try {
       // 1) ingest
       const fd = new FormData();
@@ -225,12 +335,26 @@ export default function HomePage() {
       const j3 = await r3.json().catch(() => ({}));
       if (!r3.ok || j3.error) throw new Error(j3.error || `Generate-tests failed (${r3.status})`);
 
+      setConvs(prev => {
+        const next = prev.map(c => c.id === activeConvId
+          ? { ...c, ready: true, fileName, title: !c.title || c.title === 'Conversation' ? deriveTitleFromFile(fileName) : c.title }
+          : c);
+        saveConversations(userId, next);
+        return next;
+      });
+      setChatByConv(prev => ({ ...prev, [activeConvId]: [] }));
+      resetUploadState({ keepStatus: true });
       setStatus(`Ready. ${j1.total_reqs ?? '?'} requirements ingested, index & tests updated.`);
-      setReady(true);
-      setCanConfirm(false);
     } catch (e: any) {
       setStatus(e.message || 'Pipeline ingestion/index/tests failed.');
-      setReady(false);
+      setCanConfirm(true);
+      if (prevMeta?.ready) {
+        setConvs(prev => {
+          const next = prev.map(c => c.id === activeConvId ? { ...c, ready: true, fileName: prevMeta.fileName, title: prevMeta.title } : c);
+          saveConversations(userId, next);
+          return next;
+        });
+      }
     } finally {
       setConfirming(false);
     }
@@ -239,11 +363,12 @@ export default function HomePage() {
   // ---------- Chat ----------
   async function onSend(e: FormEvent) {
     e.preventDefault();
-    if (!ready || !chatInput.trim() || chatLoading) return;
+    if (!ready || !chatInput.trim() || chatLoading || !convId) return;
 
     const content = chatInput.trim();
     setChatInput('');
-    setChatMessages(prev => [...prev, { id: Date.now(), role: 'user', content }]);
+    const userMessageId = Date.now();
+    appendMessage(convId, { id: userMessageId, role: 'user', content });
     setChatLoading(true);
 
     try {
@@ -257,9 +382,9 @@ export default function HomePage() {
 
       const ans = (j.answer?.trim?.() || '(No answer / unreliable context.)') as string;
       const cites: Citation[] = j.citations || [];
-      setChatMessages(prev => [...prev, { id: Date.now() + 1, role: 'assistant', content: ans, citations: cites }]);
+      appendMessage(convId, { id: userMessageId + 1, role: 'assistant', content: ans, citations: cites });
     } catch (e: any) {
-      setChatMessages(prev => [...prev, { id: Date.now() + 1, role: 'assistant', content: `Error: ${e.message || 'unknown'}` }]);
+      appendMessage(convId, { id: userMessageId + 1, role: 'assistant', content: `Error: ${e.message || 'unknown'}` });
     } finally {
       setChatLoading(false);
     }
@@ -300,7 +425,7 @@ export default function HomePage() {
         <div className="flex items-center gap-2">
           <button
             onClick={handleNewConversation}
-            disabled={!hasSession}
+            disabled={!hasSession || confirming}
             className="rounded bg-primary px-3 py-2 text-black text-xs disabled:opacity-50"
           >
             New conversation
@@ -309,7 +434,7 @@ export default function HomePage() {
           <select
             className="rounded border px-2 py-2 text-xs"
             value={convId ?? ''}
-            onChange={(e) => setConvId(e.target.value || null)}
+            onChange={(e) => handleConversationSwitch(e.target.value || null)}
             disabled={!hasSession || convs.length === 0}
           >
             {convs.map(c => (
@@ -321,15 +446,47 @@ export default function HomePage() {
 
           <button
             onClick={handleDeleteConversation}
-            disabled={!hasSession || !convId || convs.length <= 1}
+            disabled={!hasSession || !convId}
             className="rounded bg-red-600 px-3 py-2 text-white text-xs disabled:opacity-50"
-            title={convs.length <= 1 ? 'Keep at least one conversation' : 'Delete this conversation'}
+            title="Delete this conversation"
           >
             Delete conversation
           </button>
         </div>
-        <div className="text-[11px] text-muted-foreground">
-          {hasSession && convId ? <>Conversation: <b>{convId.slice(0,8)}</b></> : 'No conversation'}
+        {renaming && currentConv ? (
+          <form onSubmit={submitRename} className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              className="flex-1 rounded border px-2 py-1"
+              placeholder="Conversation name"
+              autoFocus
+            />
+            <button type="submit" className="rounded bg-emerald-600 px-3 py-1 text-white">Save</button>
+            <button type="button" onClick={cancelRename} className="rounded border px-3 py-1">Cancel</button>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {currentConv ? (
+              <>
+                <span className="font-semibold text-black dark:text-white">{currentConv.title}</span>
+                <button className="underline" onClick={beginRename}>Rename</button>
+              </>
+            ) : (
+              <span>No conversation selected</span>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+          {currentConv ? (
+            <>
+              <span>ID: <b>{currentConv.id.slice(0, 8)}</b></span>
+              {currentFileName && <span>File: <b>{currentFileName}</b></span>}
+              <span>Status: <b>{ready ? 'Ready' : 'Waiting for upload'}</b></span>
+            </>
+          ) : (
+            <span>No conversation</span>
+          )}
         </div>
       </section>
 
@@ -337,7 +494,13 @@ export default function HomePage() {
       <section className="rounded-xl border p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm">{hasSession ? '' : 'Loading session…'}</span>
-          <input type="file" accept=".pdf,.docx" onChange={onFileChange} disabled={!hasSession || confirming}/>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.docx"
+            onChange={onFileChange}
+            disabled={!hasSession || confirming}
+          />
           <button
             onClick={onConfirm}
             disabled={!hasSession || !convId || !canConfirm || confirming}
@@ -345,7 +508,7 @@ export default function HomePage() {
           >
             {confirming ? 'Processing…' : 'Confirm'}
           </button>
-          <span className="text-xs text-muted-foreground">{fileLabel}</span>
+          <span className="text-xs text-muted-foreground">{currentFileName ? `Document: ${currentFileName}` : 'No document selected'}</span>
         </div>
         <div className="text-[11px] text-muted-foreground">{status}</div>
       </section>
@@ -355,10 +518,10 @@ export default function HomePage() {
         <section className="rounded-xl border p-4 space-y-3">
           <h2 className="text-sm font-semibold">Chat about your requirements</h2>
           <div className="h-64 overflow-y-auto rounded border p-3 text-sm">
-            {chatMessages.length === 0 && (
+            {activeMessages.length === 0 && (
               <div className="text-xs text-muted-foreground">You are talking to Ollama with requirements expert persona</div>
             )}
-            {chatMessages.map(m => (
+            {activeMessages.map(m => (
               <div key={m.id} className={`mb-2 flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[80%] rounded px-3 py-2 ${m.role === 'user' ? 'bg-primary text-black' : 'bg-secondary'}`}>
                   <div className="whitespace-pre-wrap">{m.content}</div>

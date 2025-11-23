@@ -11,8 +11,7 @@ node_modules/
 *.log
 .DS_Store
 
-# ---- n8n / MLflow local data ----
-n8n_data/
+# ---- MLflow local data ----
 mlruns/
 
 # ---- Runtime data (mounted / ephemeral) ----

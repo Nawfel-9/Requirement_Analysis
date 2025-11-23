@@ -3,7 +3,7 @@ name: localfirst-req-rag-tests
 version: 0.1.0
 description: >
   Local-first platform with 3 agents (A: ingestion/structuration, B: RAG Q/A,
-  C: test generation/traceability) and n8n for batch orchestration.
+  C: test generation/traceability) running entirely on localhost.
 
 entrypoints:
   api_base_url: "http://localhost:8000"
@@ -47,5 +47,5 @@ contracts:
   version: "GET /version -> {name, version, build}"
   config: "GET /config -> {model, embed_model, storage_dir}"
 notes:
-  - "n8n is only for ingestion/indexing/test-generation batch pipelines; not used in low-latency Q/A loop."
+  - "Automation experiments now rely on lightweight scripts instead of n8n."
   - "Citation fidelity >=95%, REQ→TEST coverage >=90%, local execution only."

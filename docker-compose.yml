@@ -37,24 +37,6 @@ services:
             - capabilities: ["gpu"]
     # gpus: all
 
-  n8n:
-    image: n8nio/n8n:latest
-    restart: unless-stopped
-    ports:
-      - "5678:5678"
-    environment:
-      - N8N_PORT=5678
-      - N8N_PROTOCOL=http
-      - N8N_HOST=localhost
-      - WEBHOOK_URL=http://localhost:5678
-      - GENERIC_TIMEZONE=Africa/Casablanca
-      # make executions lightweight:
-      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
-      - EXECUTIONS_DATA_SAVE_ON_ERROR=all
-    volumes:
-      - ./n8n_data:/home/node/.n8n       # persist n8n workflows
-      - ./assets:/data                   # same mount as API (inbox/processed)
-
   mlflow:
     image: python:3.11-slim
     command: bash -lc "pip install mlflow==2.14.0 && mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri /mlruns --default-artifact-root /mlruns"
