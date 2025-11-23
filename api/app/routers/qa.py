@@ -1,7 +1,9 @@
-from fastapi import APIRouter
+# api/app/routers/qa.py
+from fastapi import APIRouter, Header
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from ..config import config
+from ..session import get_session_dir,get_conversation_dir
 from pathlib import Path
 import faiss, json, numpy as np, httpx
 
@@ -22,10 +24,11 @@ def _confidence_from_distance(d: float) -> float:
     return float(1.0 / (1.0 + d))
 
 @router.post("")
-async def qa(req: QAQuery):
-    storage = Path(config.storage_dir)
-    reqs_path = storage / "reqs.jsonl"
-    index_path = storage / "indexes/req_index.faiss"
+async def qa(req: QAQuery, x_session_id: str | None = Header(default=None),x_conversation_id: str | None = Header(default=None)):
+    
+    base = get_conversation_dir(x_session_id, x_conversation_id)
+    reqs_path = base / "reqs.jsonl"
+    index_path = base / "indexes/req_index.faiss"
 
     if not index_path.exists():
         return {"error": "No FAISS index found. Run /index first."}

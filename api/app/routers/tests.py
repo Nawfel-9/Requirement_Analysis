@@ -1,9 +1,11 @@
-from fastapi import APIRouter
-from fastapi.responses import StreamingResponse, PlainTextResponse
+# api/app/routers/tests.py
+from fastapi import APIRouter, Header
+from fastapi.responses import StreamingResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 from typing import List, Dict, Any, Literal
 from pathlib import Path
 from ..config import config
+from ..session import get_conversation_dir
 import json, hashlib, io, csv, httpx
 from openpyxl import Workbook
 
@@ -148,10 +150,11 @@ async def _llm_steps(req_text: str) -> Dict[str, Any]:
 
 # -------- Endpoint: Generate tests --------
 @router.post("", response_model=GenerateResult)
-async def generate_tests(body: GenerateRequest):
-    storage   = Path(config.storage_dir)
-    reqs_path = storage / "reqs.jsonl"
-    tests_path = storage / "tests.jsonl"
+async def generate_tests(body: GenerateRequest,x_session_id: str | None = Header(default=None),x_conversation_id: str | None = Header(default=None)):
+
+    base = get_conversation_dir(x_session_id, x_conversation_id)
+    reqs_path  = base / "reqs.jsonl"
+    tests_path = base / "tests.jsonl"
 
     raw = _load_reqs(reqs_path)
     if not raw:
@@ -248,9 +251,11 @@ def _stream_csv(rows: List[Dict[str, Any]], fieldnames: List[str]) -> StreamingR
 
 # CSV: /export/tests.csv
 @router.get("/export/tests.csv")
-def export_tests_csv():
-    storage = Path(config.storage_dir)
-    tests = _load_tests(storage / "tests.jsonl")
+def export_tests_csv(x_session_id: str | None = Header(default=None),
+                     x_conversation_id: str | None = Header(default=None)):
+    base = get_conversation_dir(x_session_id, x_conversation_id)
+    tests = _load_tests(base / "tests.jsonl")
+
     # flatten steps into numbered columns for simplicity
     rows = []
     for t in tests:
@@ -272,18 +277,11 @@ def export_tests_csv():
     return _stream_csv(rows, fields)
 
 # CSV: /export/trace.csv (REQ ↔ TEST pairs)
-@router.get("/export/trace.csv")
-def export_trace_csv():
-    storage = Path(config.storage_dir)
-    tests = _load_tests(storage / "tests.jsonl")
-    rows = [{"req_id": t.get("req_id"), "test_id": t.get("id")} for t in tests]
-    return _stream_csv(rows, ["req_id", "test_id"])
-
-# Excel: /export/trace.xlsx — simple two-sheet workbook
 @router.get("/export/trace.xlsx")
-def export_trace_xlsx():
-    storage = Path(config.storage_dir)
-    tests = _load_tests(storage / "tests.jsonl")
+def export_trace_xlsx(x_session_id: str | None = Header(default=None),
+                      x_conversation_id: str | None = Header(default=None)):
+    base  = get_conversation_dir(x_session_id, x_conversation_id)
+    tests = _load_tests(base / "tests.jsonl")
 
     wb = Workbook()
     ws1 = wb.active
@@ -291,11 +289,13 @@ def export_trace_xlsx():
     ws1.append(["test_id","req_id","title","priority","rtypes","expected","steps"])
     for t in tests:
         ws1.append([
-            t.get("id"), t.get("req_id"), t.get("title"),
-            t.get("priority","unspecified"),
+            t.get("id"),
+            t.get("req_id"),
+            t.get("title"),
+            t.get("priority", "unspecified"),
             ";".join(t.get("rtypes", [])),
-            t.get("expected",""),
-            " | ".join(t.get("steps", []))
+            t.get("expected", ""),
+            " | ".join(t.get("steps", [])),
         ])
 
     ws2 = wb.create_sheet("Trace")
@@ -306,8 +306,9 @@ def export_trace_xlsx():
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    return StreamingResponse(
-        buf,
+
+    return Response(
+        content=buf.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="traceability.xlsx"'}
+        headers={"Content-Disposition": 'attachment; filename="traceability.xlsx"'},
     )

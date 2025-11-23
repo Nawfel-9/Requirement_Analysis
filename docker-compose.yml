@@ -1,3 +1,4 @@
+# docker-compose.yml
 services:
   api:
     build:
@@ -53,6 +54,15 @@ services:
     volumes:
       - ./n8n_data:/home/node/.n8n       # persist n8n workflows
       - ./assets:/data                   # same mount as API (inbox/processed)
+
+  mlflow:
+    image: python:3.11-slim
+    command: bash -lc "pip install mlflow==2.14.0 && mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri /mlruns --default-artifact-root /mlruns"
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./mlruns:/mlruns
+
 
 volumes:
   ollama:

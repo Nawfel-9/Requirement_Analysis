@@ -2,250 +2,80 @@
 
 **Goal:**  
 Build a **local-first AI platform** that can:
-1. Read specification documents (PDF/DOCX)
-2. Extract and structure requirements (REQ-xxx)
-3. Index them for semantic search (RAG)
-4. Answer questions with **verbatim citations**
-5. Later: generate **test cases and traceability matrices** (Agent C)
+# Local-First Requirements Engineering Platform
+
+Progress log for a plug-and-play AI assistant that ingests specs, indexes requirements, and answers questions locally.
 
 ---
 
-## Architecture Overview
-
-| Component | Role | Tech |
-|------------|------|------|
-| **Agent A** | Ingestion & Structuration (PDF/DOCX → REQs) | FastAPI + pypdf + python-docx |
-| **Agent B** | RAG Q/A with citations | FAISS + Ollama + FastAPI |
-| **Agent C** | Test generation & traceability *(later phase)* | FastAPI + n8n |
-| **n8n** | Orchestration (batch ingestion / test gen) | n8n v1.115.3 |
-| **Makerkit UI (later)** | SaaS front-end integration | Next.js + Supabase (planned) |
-
-All components are containerized; data never leaves your machine.
+## Snapshot (Nov 2025)
+- ✅ Core FastAPI service with ingestion, indexing, and QA endpoints.
+- ✅ Local Ollama stack wired through Docker Compose (models configurable via `.env`).
+- ✅ n8n workflow runner shares the same assets volume for batch jobs.
+- ✅ MLflow server + DVC metadata logging added for reproducible experiments.
+- 🚧 Makerkit UI scaffolded (Next.js monorepo) but not yet integrated with the API.
 
 ---
 
-## Directory Structure
+## Milestone Timeline
 
-```
+**Phase 0 – Scaffolding**
+- Repository layout locked (`api/`, `assets/`, `makerkit-ui/`).
+- Docker Compose spins up API, Ollama, n8n, and MLflow with shared volumes.
+- `.env.example` now documents every required knob for zero-guess bootstrapping.
 
-requirement-analysis/
-│
-├─ ui/                       # Placeholder for future Makerkit integration
-├─ api/
-│   ├─ app/
-│   │   ├─ routers/
-│   │   │   ├─ ingest.py     # Agent A: read & normalize requirements
-│   │   │   ├─ index.py      # Build FAISS vector index
-│   │   │   └─ qa.py         # Agent B: RAG Q/A endpoint
-│   │   ├─ config.py         # Environment config loader
-│   │   └─ main.py           # FastAPI entry point
-│   ├─ requirements.txt
-│   └─ Dockerfile
-│
-├─ assets/
-│   ├─ automotive_types.yaml # Automotive lexicon for classification
-│   ├─ sample_requirements.pdf
-│   ├─ reqs.jsonl            # Generated requirements database
-│   ├─ indexes/              # FAISS indexes
-│   ├─ inbox/ processed/ tmp/  # Used by n8n for batch flows
-│
-├─ module.yaml               # Metadata (paths, deps)
-├─ docker-compose.yml         # API + Ollama (+ optional n8n)
-├─ .env.example               # Template env vars
-└─ README.md
+**Phase 1 – Agent A (Ingestion)**
+- `/ingest` accepts PDF/DOCX uploads, extracts paragraphs via `pypdf`/`python-docx`.
+- Requirement IDs detected through `assets/id_patterns.yaml` plus modal heuristics.
+- Requirements are classified (lexicon-driven) and appended to session-scoped `reqs.jsonl`.
+- New `session.py` guarantees isolated storage per session/conversation.
 
-````
+**Phase 2 – Automation Hooks**
+- n8n mounts `/data` to orchestrate batch ingestion from `assets/inbox` → `processed`.
+- DVC pointers (`reqs.jsonl.dvc`, `tests.jsonl.dvc`) keep large artifacts out of Git.
+
+**Phase 3 – Agent B (RAG QA)**
+- `/index` builds FAISS embeddings using the configured Ollama embed model.
+- `/qa` performs semantic retrieval and optional LLM answer generation.
+- Async HTTP client reuse fixed the “client closed” regression under load.
+
+**Phase 3.5 – MLOps Telemetry**
+- `api/app/mlops.py` logs each ingestion run to MLflow, attaching DVC hashes for traceability.
+- `api/requirements.txt` includes `mlflow==2.14.0`; compose file exposes the UI at `:5000`.
 
 ---
 
-## Setup & Run
+## Component Status
 
-### 1. Prerequisites
-- **Docker Desktop** with GPU support (NVIDIA drivers installed)
-- **Ollama** models downloaded:  
-
-  ```bash
-  docker exec -it $(docker ps -qf "name=ollama") bash -lc \
-  "ollama pull nomic-embed-text && ollama pull llama3.1:8b"
-  ```
-
-### 2️. Environment variables
-
-`.env.example`
-
-```bash
-MODEL=llama3.1:8b
-EMBED_MODEL=nomic-embed-text
-STORAGE_DIR=/data
-LEXICON_FILE=automotive_types.yaml
-```
-
-### 3️. Run containers
-
-```bash
-docker compose up --build
-```
-
-Services:
-
-* **API** → [http://localhost:8000](http://localhost:8000)
-* **Ollama** → [http://localhost:11434](http://localhost:11434)
-* **n8n** → [http://localhost:5678](http://localhost:5678)
+| Component      | Status | Notes |
+|----------------|--------|-------|
+| FastAPI API    | ✅ Stable | Endpoints: `/ingest`, `/index`, `/qa`, `/tests` (WIP) |
+| Assets store   | ✅ Stable | Mounted into containers; sessions tracked under `/data/sessions` |
+| DVC tracking   | ✅ Stable | JSONL datasets referenced via `.dvc` files; raw data ignored |
+| MLflow server  | ✅ Stable | Optional via compose; ingestion runs auto-logged |
+| n8n workflows  | ⚙️ In progress | Basic folder automation in place, more recipes TBD |
+| Makerkit UI    | 🚧 Planned | Next.js repo checked in, awaiting API wiring |
 
 ---
 
-## Current Features (Phase 0 → 3)
-
-### Phase 0 – Environment & Scaffolding
-
-* Minimal repo structure (`ui/`, `api/`, `assets/`, `module.yaml`)
-* Docker Compose for FastAPI + Ollama containers
-* Mounted `./assets` → `/data` inside containers
-
-### Phase 1 – Agent A (Ingestion & Structuration)
-
-* `/ingest` endpoint accepts PDF/DOCX upload
-* Extracts lines (`pypdf` or `python-docx`)
-* Detects requirements:
-
-  * Lines starting with `REQ-xxx` or containing “shall / should / may”
-  * Aggregates multi-line requirements
-* Classifies type (`automotive_types.yaml`) and priority
-* Saves to `/data/reqs.jsonl`
-
-Example curl:
-
-```powershell
-curl -F "file=@assets\sample_requirements.pdf" http://localhost:8000/ingest
-```
-
-### Phase 2 – n8n Batch Automation
-
-* Watch folder `/data/inbox`
-* Read PDF/DOCX → call `POST /ingest`
-* Move processed files to `/data/processed`
-* (Future) trigger `/index` after each batch
-
-### Phase 3 – Agent B (RAG Q/A)
-
-* `/index` builds FAISS index from `reqs.jsonl`
-* `/qa` performs semantic search + optional LLM answer
-* Uses Ollama embedding and generation APIs
-* Fixed “client closed” bug by keeping single `AsyncClient`
-* Works on GPU or CPU fallback
-
-Example PowerShell:
-
-```powershell
-Invoke-WebRequest `
-  -Uri "http://localhost:8000/qa" `
-  -Method POST `
-  -ContentType "application/json" `
-  -Body '{"query":"What are the HMI interface requirements?","top_k":3,"use_llm":true}'
-```
+## Upcoming Focus
+1. **Phase 4:** Return citations + confidence in the QA responses.
+2. **Phase 5:** Agent C for test generation / traceability matrix (leveraging MLflow runs).
+3. **Phase 6:** Connect Makerkit UI to the API and Supabase auth for a hosted experience.
 
 ---
 
-## How It Works (under the hood)
-
-### 1. Ingestion Flow
-
-```
-PDF/DOCX → extract_text() → detect_requirements()
-→ classify_types() + guess_priority() → reqs.jsonl
-```
-
-### 2. Indexing Flow
-
-```
-reqs.jsonl → embedding(model=EMBED_MODEL)
-→ FAISS.IndexFlatL2 → req_index.faiss
-```
-
-### 3. Q/A Flow
-
-```
-query → embed(query) → search(FAISS)
-→ retrieve(top_k requirements)
-→ (optional) LLM generate answer with context
-```
+## Quick Links
+- `.env.example` → copy to `.env` for local runs (controls MLflow/DVC toggles).
+- `docker-compose.yml` → single command to boot API + Ollama + n8n + MLflow.
+- `assets/` → live data volume; `.dvc` files capture hashes for reproducibility.
+- `makerkit-ui/` → future Next.js front-end (plug-and-play but currently dormant).
 
 ---
 
-## Dependencies
-
-* **FastAPI** / **Uvicorn**
-* **httpx** (Async HTTP client)
-* **pypdf**, **python-docx**
-* **faiss-cpu**
-* **PyYAML**
-* **Ollama** for local LLM & embedding models
-
----
-
-## Assumptions & Known Limits
-
-| Area           | Current Behavior            | Planned Improvement                |
-| -------------- | --------------------------- | ---------------------------------- |
-| PDF Extraction | Text-only; no OCR or tables | Add OCR + table support            |
-| Lexicon        | Static YAML keywords        | ML classifier or re-ranker         |
-| Index speed    | Sequential embeddings       | Batch mode + append-only           |
-| QA citations   | Not yet implemented         | Add citations & confidence scores  |
-| Error handling | Minimal                     | Graceful errors for missing models |
-| UI             | None yet                    | Makerkit frontend integration      |
-
----
-
-## What’s Next
-
-### 🔹 Phase 4 – Citations & Confidence
-
-* Add structured `citations[]` in `/qa` response → `{id, snippet, anchor}`
-* Add normalized `confidence` score (from FAISS distance)
-* PowerShell test and example output
-
-### 🔹 Phase 5 – Agent C (Test Generation)
-
-* Generate test cases (`TEST-xxx`) from requirements
-* Build REQ ↔ TEST traceability matrix (Excel/JSON)
-* Orchestrate batch generation via n8n
-
-### 🔹 Phase 6 – Makerkit Integration
-
-* Build UI (front-end Q/A chat with citations)
-* Auth + API integration via Supabase
-* Add dashboard for test plans and traceability
-
----
-
-## Version Tags Recommended
-
-| Version  | Includes                           | Status     |
-| -------- | ---------------------------------- | ---------- |
-| **v0.1** | Ingest + Index + QA (Agents A & B) | ✅ Done     |
-| **v0.2** | Citations + Confidence scoring     | 🔜 Next    |
-| **v0.3** | Agent C (Test generation + Matrix) | 🚧 Planned |
-| **v0.4** | Makerkit UI integration            | 🚧 Planned |
-
----
-
-## Quick Run Summary
-
-```bash
-# Ingest
-curl -F "file=@assets/sample_requirements.pdf" http://localhost:8000/ingest
-
-# Index
-curl -X POST http://localhost:8000/index
-
-# Query
-curl -X POST http://localhost:8000/qa \
-     -H "Content-Type: application/json" \
-     -d '{"query":"What are the HMI interface requirements?","top_k":3,"use_llm":true}'
-```
-
----
-
+**Owner:** EL KHAMKHOUMI Naoufal  
+**Current tag:** v0.1 (Agents A & B ship)  
+**Next target:** v0.2 (Citations + telemetry polish)
 **Author:** EL KHAMKHOUMI Naoufal
 
 **Version:** v0.1 (MVP – Agents A & B working)

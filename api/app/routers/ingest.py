@@ -1,10 +1,12 @@
 # api/app/routers/ingest.py
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Header
 from pydantic import BaseModel
 from typing import List, Optional, Literal
 from pathlib import Path
 import os, re, json
 from ..config import config
+from ..session import get_conversation_dir
+from ..mlops import log_ingestion_run
 import yaml
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
@@ -40,7 +42,11 @@ REQ_LINE = re.compile(r"^\s*(REQ[-\s_:]?\d+)\b", re.IGNORECASE)
 SHALL = re.compile(r"\b(shall|must)\b", re.IGNORECASE)
 SHOULD = re.compile(r"\b(should|recommended)\b", re.IGNORECASE)
 MAY = re.compile(r"\b(may|optional)\b", re.IGNORECASE)
+MODAL = re.compile(r"\b(shall|should|must|may)\b", re.IGNORECASE)
+
 _LEXICON_CACHE = None
+_ID_PATTERNS_CACHE = None
+_GENERIC_ID_CFG = None
 
 TYPE_MAP = {
     "performance": re.compile(r"\b(latency|throughput|p95|performance|response time)\b", re.I),
@@ -53,6 +59,53 @@ def guess_priority(text: str) -> str:
     if SHOULD.search(text): return "should"
     if MAY.search(text): return "may"
     return "unspecified"
+
+def load_id_patterns(path: Path):
+    global _ID_PATTERNS_CACHE, _GENERIC_ID_CFG
+    if _ID_PATTERNS_CACHE is not None:
+        return _ID_PATTERNS_CACHE, _GENERIC_ID_CFG
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        cfg = {}
+
+    pats = []
+    for entry in cfg.get("patterns", []):
+        rx = entry.get("regex")
+        if not rx:
+            continue
+        pats.append(re.compile(rx, re.IGNORECASE))
+
+    generic = cfg.get("generic", {})
+    gen_rx = generic.get("regex")
+    gen_enabled = bool(generic.get("enabled", False) and gen_rx)
+    _ID_PATTERNS_CACHE = pats
+    _GENERIC_ID_CFG = {
+        "enabled": gen_enabled,
+        "regex": re.compile(gen_rx, re.IGNORECASE) if gen_enabled else None,
+    }
+    return _ID_PATTERNS_CACHE, _GENERIC_ID_CFG
+
+def extract_configured_id(line: str, patterns: List[re.Pattern]) -> str | None:
+    for rx in patterns:
+        m = rx.match(line)
+        if m:
+            return m.group(1).strip()
+    return None
+
+def extract_generic_id(line: str, gen_cfg: dict) -> str | None:
+    if not gen_cfg.get("enabled") or not gen_cfg.get("regex"):
+        return None
+    m = gen_cfg["regex"].match(line)
+    if not m:
+        return None
+    candidate = m.group(1).strip()
+    # Heuristics to avoid gobbling headings:
+    if 2 <= len(candidate) <= 40 and any(ch.isdigit() for ch in candidate):
+        return candidate
+    return None
 
 def load_type_lexicon(path: Path) -> dict:
     global _LEXICON_CACHE
@@ -115,51 +168,137 @@ def extract_docx(file_path: Path):
     return chunks
 
 def detect_requirements(chunks):
-    """Very simple heuristic:
-       - If a line starts with REQ-xxx → take it as a requirement.
-       - Else, if line contains SHALL/SHOULD/MUST/MAY → treat as requirement.
     """
-    reqs = []
+    Generalized heuristic:
+
+    1) If a line starts with a configured ID pattern (from id_patterns.yaml) → new requirement.
+    2) Else, if a line starts with a generic ID-like token → new requirement.
+    3) Else, if a line contains SHALL/SHOULD/MUST/MAY (modal) → new requirement (auto ID).
+    4) Otherwise, treat as continuation of the current requirement (if any).
+
+    Notes:
+    - Does NOT require modals when an ID is present.
+    - Falls back to AUTO-xxxx IDs when no explicit ID exists.
+    """
+
+    # ----- load configurable ID patterns (once per process) -----
+    id_cfg_path = Path(config.storage_dir) / "id_patterns.yaml"
+    patterns = []
+    generic_cfg = {"enabled": False, "regex": None}
+
+    try:
+        with id_cfg_path.open("r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        cfg = {}
+
+    for entry in cfg.get("patterns", []):
+        rx = entry.get("regex")
+        if rx:
+            patterns.append(re.compile(rx, re.IGNORECASE))
+
+    gen = cfg.get("generic", {})
+    gen_rx = gen.get("regex")
+    if gen.get("enabled") and gen_rx:
+        try:
+            generic_cfg["regex"] = re.compile(gen_rx, re.IGNORECASE)
+            generic_cfg["enabled"] = True
+        except re.error:
+            generic_cfg["regex"] = None
+            generic_cfg["enabled"] = False
+
+    MODAL = re.compile(r"\b(shall|should|must|may)\b", re.IGNORECASE)
+
+    def extract_configured_id(line: str) -> str | None:
+        for rx in patterns:
+            m = rx.match(line)
+            if m:
+                # group(1) if present, else full match
+                return (m.group(1) if m.lastindex else m.group(0)).strip()
+        return None
+
+    def extract_generic_id(line: str) -> str | None:
+        if not generic_cfg["enabled"] or not generic_cfg["regex"]:
+            return None
+        m = generic_cfg["regex"].match(line)
+        if not m:
+            return None
+        candidate = (m.group(1) if m.lastindex else m.group(0)).strip()
+        # Heuristics: keep it "ID-like", avoid full sentences
+        if 2 <= len(candidate) <= 40 and any(ch.isdigit() for ch in candidate):
+            return candidate
+        return None
+
+    def clean_body(line: str, rid: str) -> str:
+        # If the line literally starts with the ID token, strip it out of the body.
+        lt = line.lstrip()
+        if lt.upper().startswith(rid.upper()):
+            # remove first token only
+            parts = lt.split(maxsplit=1)
+            if len(parts) == 2:
+                return parts[1].strip()
+            return ""
+        return line.strip()
+
+    reqs: list[dict] = []
+    pending: dict | None = None
     counter = 0
-    pending = None
 
     for item in chunks:
-        text = item["text"]
+        text = (item["text"] or "").strip()
+        if not text:
+            continue
         anchor = item["anchor"]
 
-        m = REQ_LINE.match(text)
-        if m:
-            # Start a new requirement block
+        # 1) Try explicit ID patterns
+        rid = extract_configured_id(text)
+
+        # 2) Else generic ID-like prefix
+        if not rid:
+            rid = extract_generic_id(text)
+
+        if rid:
+            # close previous requirement
             if pending:
                 reqs.append(pending)
+
             counter += 1
-            rid = m.group(1).upper().replace(" ", "").replace("_", "").replace(":", "-")
+            body = clean_body(text, rid) or text
             pending = {
-                "id": rid if re.search(r"\d", rid) else next_req_id(counter),
+                "id": rid,
                 "title": rid,
-                "text": text,
+                "text": body,
                 "anchors": [anchor],
             }
-        elif SHALL.search(text) or SHOULD.search(text) or MAY.search(text):
-            # Treat as a standalone requirement
+            continue
+
+        # 3) No ID: use modals as a strong signal for a new requirement
+        if MODAL.search(text):
+            # close previous requirement (if any)
+            if pending:
+                reqs.append(pending)
+
             counter += 1
-            rid = next_req_id(counter)
-            reqs.append({
-                "id": rid,
+            auto_id = f"AUTO-{counter:04d}"
+            pending = {
+                "id": auto_id,
                 "title": None,
                 "text": text,
                 "anchors": [anchor],
-            })
-        else:
-            # If we’re inside a pending REQ- line, append context
-            if pending:
-                pending["text"] += " " + text
-                pending["anchors"].append(anchor)
+            }
+            continue
 
+        # 4) Otherwise: continuation of current requirement text
+        if pending:
+            pending["text"] += " " + text
+            pending["anchors"].append(anchor)
+        # if no pending: treat as noise/heading, ignore
+
+    # flush last pending
     if pending:
         reqs.append(pending)
 
-    # Post-process: type & priority
+    # ----- Post-process: type & priority -----
     lexicon = load_type_lexicon(Path(config.storage_dir) / config.lexicon_file)
     for r in reqs:
         r["priority"] = guess_priority(r["text"])
@@ -167,23 +306,24 @@ def detect_requirements(chunks):
         r["rtype_primary"] = primary
         r["rtypes"] = labels
 
-
     return reqs
 
 # -------- API endpoint --------
 @router.post("", response_model=IngestResult)
-async def ingest(file: UploadFile = File(...)):
-    suffix = Path(file.filename).suffix.lower()
-    if suffix not in [".pdf", ".docx"]:
-        raise HTTPException(status_code=400, detail="Only .pdf or .docx supported")
-
-    storage = Path(config.storage_dir)
-    tmp_dir = storage / "tmp"
+async def ingest(
+    file: UploadFile = File(...),
+    x_session_id: str | None = Header(default=None),
+    x_conversation_id: str | None = Header(default=None),
+):
+    base = get_conversation_dir(x_session_id, x_conversation_id)
+    tmp_dir = base / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
     saved = tmp_dir / file.filename
     with saved.open("wb") as f:
         f.write(await file.read())
+
+    suffix = Path(file.filename).suffix.lower()
 
     # Extract
     if suffix == ".pdf":
@@ -195,27 +335,36 @@ async def ingest(file: UploadFile = File(...)):
     reqs = detect_requirements(chunks)
 
     # Normalize to Pydantic model
-    req_models = [Requirement(
-        id=r["id"],
-        title=r.get("title"),
-        text=r["text"],
-        rtype_primary=r.get("rtype_primary", "other"),
-        rtypes=r.get("rtypes", []),
-        priority=r.get("priority", "unspecified"),
-        anchors=r["anchors"],
-    ) for r in reqs]
+    req_models = [
+        Requirement(
+            id=r["id"],
+            title=r.get("title"),
+            text=r["text"],
+            rtype_primary=r.get("rtype_primary", "other"),
+            rtypes=r.get("rtypes", []),
+            priority=r.get("priority", "unspecified"),
+            anchors=r["anchors"],
+        )
+        for r in reqs
+    ]
 
-    # Save JSONL
-    out_dir = storage
+    # Save JSONL into this session's directory
+    out_dir = base
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "reqs.jsonl"
+
+    # append so multiple uploads in same session accumulate
     with out_path.open("a", encoding="utf-8") as f:
         for r in req_models:
             f.write(r.model_dump_json() + "\n")
 
-    return IngestResult(
+    result = IngestResult(
         doc_name=file.filename,
         total_reqs=len(req_models),
         saved_path=str(out_path),
-        requirements=req_models
+        requirements=req_models,
     )
+
+    log_ingestion_run(file.filename, len(req_models), out_path)
+
+    return result

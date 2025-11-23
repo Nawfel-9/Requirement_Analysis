@@ -1,9 +1,18 @@
-from fastapi import APIRouter
+# api/app/routers/index.py
+from fastapi import APIRouter, Header
 from pydantic import BaseModel
 from pathlib import Path
 from typing import List, Dict, Any
 from ..config import config
-import faiss, json, numpy as np, httpx, hashlib
+from ..session import get_conversation_dir
+import faiss, json, numpy as np, httpx, hashlib, time, os
+
+# MLflow is optional: if not installed, logging is skipped gracefully
+try:
+    import mlflow  # type: ignore
+    _MLFLOW_OK = True
+except Exception:
+    _MLFLOW_OK = False
 
 router = APIRouter(prefix="/index", tags=["index"])
 
@@ -29,6 +38,7 @@ def _save_meta(meta_path: Path, meta: Dict[str, Any]):
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
 async def _embed_many(texts: List[str], model: str) -> np.ndarray:
+    """Embed a list of texts via Ollama. Sequential calls (Ollama embeddings are not batched)."""
     embs = []
     async with httpx.AsyncClient() as client:
         for t in texts:
@@ -44,10 +54,11 @@ async def _embed_many(texts: List[str], model: str) -> np.ndarray:
     return np.vstack(embs) if embs else np.zeros((0, 0), dtype="float32")
 
 @router.post("")
-async def build_index(body: IndexRequest):
-    storage   = Path(config.storage_dir)
-    reqs_path = storage / "reqs.jsonl"
-    index_dir = storage / "indexes"
+async def build_index(body: IndexRequest,x_session_id: str | None = Header(default=None),x_conversation_id: str | None = Header(default=None)):
+    t0 = time.time()
+    base = get_conversation_dir(x_session_id, x_conversation_id)
+    reqs_path = base / "reqs.jsonl"
+    index_dir = base / "indexes"
     index_dir.mkdir(parents=True, exist_ok=True)
     index_path = index_dir / INDEX_NAME
     meta_path  = index_dir / META_NAME
@@ -57,20 +68,27 @@ async def build_index(body: IndexRequest):
 
     reqs = _load_reqs(reqs_path)
 
-    # 1) Decide keys for dedupe
+    # 1) Deduping key per item
     def key_of(item: Dict[str, Any]) -> str:
         if body.dedupe_by == "text_hash":
             return _text_hash(item.get("text", ""))
-        # default: by REQ id
         return item.get("id") or _text_hash(item.get("text", ""))
 
-    # 2) Load meta and decide what to (re)index
+    # 2) Load meta; decide what to index
     meta = _load_meta(meta_path)
 
     if body.mode == "rebuild" or not index_path.exists():
-        to_index = reqs
-        seen_keys = []
-        index = None  # will recreate
+        # Dedupe on rebuild to avoid indexing duplicates from reqs.jsonl
+        seen = set()
+        to_index = []
+        for r in reqs:
+            k = key_of(r)
+            if k in seen:
+                continue
+            seen.add(k)
+            to_index.append(r)
+        seen_keys = []  # starting fresh
+        index = None    # will recreate
     else:
         # append mode
         seen = set(meta.get("seen_keys", []))
@@ -78,9 +96,9 @@ async def build_index(body: IndexRequest):
         seen_keys = meta.get("seen_keys", [])
         index = faiss.read_index(str(index_path))
 
-    # 3) If nothing to do
+    # 3) Nothing to do?
     if not to_index and body.mode == "append" and index_path.exists():
-        return {
+        out = {
             "mode": body.mode,
             "added": 0,
             "skipped": len(reqs),
@@ -88,22 +106,85 @@ async def build_index(body: IndexRequest):
             "index_path": str(index_path),
             "message": "No new items to append (all seen)."
         }
+        # MLflow (optional)
+        if _MLFLOW_OK:
+            try:
+                mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
+                mlflow.set_experiment("indexing")
+                with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
+                    mlflow.log_params({
+                        "mode": body.mode,
+                        "dedupe_by": body.dedupe_by,
+                        "embed_model": config.embed_model,
+                    })
+                    mlflow.log_metrics({
+                        "added": 0,
+                        "skipped": len(reqs),
+                        "count_total": meta.get("count", 0),
+                        "duration_sec": round(time.time() - t0, 3),
+                    })
+                    # artifacts (index/meta may already exist)
+                    if index_path.exists():
+                        mlflow.log_artifact(str(index_path))
+                    if meta_path.exists():
+                        mlflow.log_artifact(str(meta_path))
+            except Exception:
+                pass
+        return out
 
     # 4) Embed texts
     texts = [r.get("text", "") for r in to_index]
     if not texts:
         # rebuild but empty file?
         if body.mode == "rebuild":
-            # write empty index/meta cleanly
             empty = faiss.IndexFlatL2(1)  # placeholder dim; won't be used
             faiss.write_index(empty, str(index_path))
             _save_meta(meta_path, {"seen_keys": [], "count": 0, "dim": None})
-            return {"mode": body.mode, "added": 0, "skipped": 0, "count_total": 0, "index_path": str(index_path)}
+            out = {"mode": body.mode, "added": 0, "skipped": 0, "count_total": 0, "index_path": str(index_path)}
+            if _MLFLOW_OK:
+                try:
+                    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
+                    mlflow.set_experiment("indexing")
+                    with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
+                        mlflow.log_params({
+                            "mode": body.mode,
+                            "dedupe_by": body.dedupe_by,
+                            "embed_model": config.embed_model,
+                        })
+                        mlflow.log_metrics({"added": 0, "skipped": 0, "count_total": 0, "duration_sec": round(time.time() - t0, 3)})
+                        mlflow.log_artifact(str(index_path))
+                        mlflow.log_artifact(str(meta_path))
+                except Exception:
+                    pass
+            return out
         # append with no new texts
-        return {
+        out = {
             "mode": body.mode, "added": 0, "skipped": len(reqs),
             "count_total": meta.get("count", 0), "index_path": str(index_path)
         }
+        if _MLFLOW_OK:
+            try:
+                mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
+                mlflow.set_experiment("indexing")
+                with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
+                    mlflow.log_params({
+                        "mode": body.mode,
+                        "dedupe_by": body.dedupe_by,
+                        "embed_model": config.embed_model,
+                    })
+                    mlflow.log_metrics({
+                        "added": 0,
+                        "skipped": len(reqs),
+                        "count_total": meta.get("count", 0),
+                        "duration_sec": round(time.time() - t0, 3),
+                    })
+                    if index_path.exists():
+                        mlflow.log_artifact(str(index_path))
+                    if meta_path.exists():
+                        mlflow.log_artifact(str(meta_path))
+            except Exception:
+                pass
+        return out
 
     mat = await _embed_many(texts, config.embed_model)
     dim = mat.shape[1] if mat.size else None
@@ -113,17 +194,16 @@ async def build_index(body: IndexRequest):
         index = faiss.IndexFlatL2(dim)
         index.add(mat)
         faiss.write_index(index, str(index_path))
-        # update meta from scratch
+        # meta from scratch
         new_seen = [key_of(r) for r in to_index]
         meta = {"seen_keys": new_seen, "count": len(new_seen), "dim": dim}
         _save_meta(meta_path, meta)
-        return {
+        out = {
             "mode": body.mode, "added": len(to_index), "skipped": 0,
             "count_total": len(to_index), "dim": dim, "index_path": str(index_path)
         }
     else:
-        # append mode
-        # sanity: dim must match
+        # append mode (check dimension)
         if meta.get("dim") is not None and meta["dim"] != dim:
             return {"error": f"Dimension mismatch: existing={meta['dim']} new={dim}"}
         index.add(mat)
@@ -134,9 +214,35 @@ async def build_index(body: IndexRequest):
         meta["count"] = len(meta["seen_keys"])
         meta["dim"] = dim
         _save_meta(meta_path, meta)
-        return {
+        out = {
             "mode": body.mode, "added": len(to_index),
             "skipped": len(reqs) - len(to_index),
             "count_total": meta["count"], "dim": dim,
             "index_path": str(index_path)
         }
+
+    # 6) MLflow logging (optional)
+    if _MLFLOW_OK:
+        try:
+            mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
+            mlflow.set_experiment("indexing")
+            with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
+                mlflow.log_params({
+                    "mode": body.mode,
+                    "dedupe_by": body.dedupe_by,
+                    "embed_model": config.embed_model,
+                })
+                mlflow.log_metrics({
+                    "added": out.get("added", 0),
+                    "skipped": out.get("skipped", 0),
+                    "count_total": out.get("count_total", 0),
+                    "dim": dim or 0,
+                    "duration_sec": round(time.time() - t0, 3),
+                })
+                mlflow.log_artifact(str(index_path))
+                mlflow.log_artifact(str(meta_path))
+        except Exception:
+            # Never fail the endpoint because of MLflow
+            pass
+
+    return out

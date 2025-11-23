@@ -1,0 +1,18 @@
+patterns:
+  # High-precision known schemes (edit per customer/project)
+  - name: "classic_req"
+    regex: "^[ \\t]*(REQ[-_ ]?\\d+)\\b"
+  - name: "sys_req"
+    regex: "^[ \\t]*(SYS[-_ ]?REQ[-_ ]?\\d+)\\b"
+  - name: "fsr"
+    regex: "^[ \\t]*(FSR[-_ ]?\\d+(?:\\.\\d+)*)\\b"
+  - name: "hmi"
+    regex: "^[ \\t]*(HMI[-_ ]?\\d+)\\b"
+  - name: "generic_tag"
+    regex: "^[ \\t]*([A-Z]{2,6}[-_][A-Z0-9]{1,8})\\b"
+
+# Generic fallback controlled here for convenience
+generic:
+  enabled: true
+  # e.g. "BCM_FSR_12.3", "SR-001", "ID-12-003"
+  regex: "^[ \\t]*([A-Za-z0-9][A-Za-z0-9._/-]{0,38}\\d[A-Za-z0-9._/-]*)\\b"

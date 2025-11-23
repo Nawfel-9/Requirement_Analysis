@@ -2,8 +2,8 @@
 __pycache__/
 *.py[cod]
 .venv/
-.env
-
+.env*
+!.env.example
 # ---- UI (future) ----
 node_modules/
 
@@ -30,5 +30,6 @@ assets/automotive_types.yaml
 assets/reqs.jsonl
 assets/tests.jsonl
 assets/indexes/
+assets/sessions/
 
 # IMPORTANT: do NOT ignore *.dvc files (they must stay in Git)
