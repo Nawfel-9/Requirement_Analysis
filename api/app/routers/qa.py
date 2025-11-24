@@ -9,11 +9,17 @@ import faiss, json, numpy as np, httpx
 
 router = APIRouter(prefix="/qa", tags=["qa"])
 
+class ChatTurn(BaseModel):
+    role: str
+    content: str
+
+
 class QAQuery(BaseModel):
     query: str
     top_k: int = 3
     use_llm: bool = True
     min_confidence: float = 0.0  # NEW: filter out ultra-weak matches
+    history: Optional[List[ChatTurn]] = None
 
 def _snippet(text: str, max_len: int = 200) -> str:
     t = " ".join(text.split())
@@ -111,9 +117,20 @@ async def qa(req: QAQuery, x_session_id: str | None = Header(default=None),x_con
         if not context.strip():
             return {"query": req.query, "answer": "", "citations": [], "matches": []}
 
+        history_block = ""
+        if req.history:
+            formatted = []
+            for turn in req.history[-10:]:
+                role = (turn.role or "user").strip().lower()
+                label = "USER" if role == "user" else "ASSISTANT"
+                formatted.append(f"{label}: {turn.content.strip()}")
+            if formatted:
+                history_block = "Previous conversation:\n" + "\n".join(formatted) + "\n\n"
+
         prompt = (
             "You are answering questions about a requirements document. "
             "Use ONLY the context below verbatim; do not invent facts.\n\n"
+            f"{history_block}"
             f"CONTEXT:\n{context}\n\n"
             f"QUESTION: {req.query}\n\n"
             "Answer concisely and cite requirement IDs inline when relevant."

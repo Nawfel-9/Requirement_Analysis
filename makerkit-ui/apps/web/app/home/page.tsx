@@ -69,6 +69,7 @@ export default function HomePage() {
   // Session/user
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
   const hasSession = !!userId;
 
   // Conversations
@@ -117,27 +118,37 @@ export default function HomePage() {
     let alive = true;
 
     async function hydrate() {
-      const { data } = await supabase.auth.getUser();
-      if (!alive) return;
-      setUserId(data.user?.id ?? null);
-      setUserEmail(data.user?.email ?? null);
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (!alive) return;
+        if (error) console.error('supabase session error', error);
+        setUserId(data.session?.user?.id ?? null);
+        setUserEmail(data.session?.user?.email ?? null);
+      } finally {
+        if (alive) setSessionLoading(false);
+      }
     }
 
     // also react to auth changes (refresh/signin/signout)
-    const sub = supabase.auth.onAuthStateChange((_evt, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((_evt, session) => {
+      if (!alive) return;
       setUserId(session?.user?.id ?? null);
       setUserEmail(session?.user?.email ?? null);
+      setSessionLoading(false);
     });
 
+    setSessionLoading(true);
     hydrate();
     return () => {
       alive = false;
-      sub.data.subscription.unsubscribe();
+      authListener?.subscription.unsubscribe();
     };
   }, []);
 
   // Load conversations once we have a session
   useEffect(() => {
+    if (sessionLoading) return;
+
     if (!userId) {
       setConvs([]);
       setConvId(null);
@@ -161,7 +172,7 @@ export default function HomePage() {
     setStatus('');
     setExportStatus('');
     setRenaming(false);
-  }, [userId]);
+  }, [userId, sessionLoading]);
 
   // ---------- Header helpers ----------
   const withHeaders = (headers: HeadersInit = {}) => {
@@ -368,6 +379,11 @@ export default function HomePage() {
     const content = chatInput.trim();
     setChatInput('');
     const userMessageId = Date.now();
+
+    const historyPayload = [...activeMessages, { role: 'user' as const, content }]
+      .slice(-12)
+      .map(m => ({ role: m.role, content: m.content }));
+
     appendMessage(convId, { id: userMessageId, role: 'user', content });
     setChatLoading(true);
 
@@ -375,7 +391,13 @@ export default function HomePage() {
       const r = await fetch(`${API_BASE}/qa`, {
         method: 'POST',
         headers: withHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ query: content, top_k: 5, min_confidence: 0.0, use_llm: true }),
+        body: JSON.stringify({
+          query: content,
+          top_k: 5,
+          min_confidence: 0.0,
+          use_llm: true,
+          history: historyPayload,
+        }),
       });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
@@ -416,7 +438,7 @@ export default function HomePage() {
       <header className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Requirement Analysis</h1>
         <div className="text-xs text-muted-foreground">
-          {hasSession ? <>Signed in as <b>{userEmail}</b></> : 'Loading session…'}
+          {sessionLoading ? 'Loading session…' : (hasSession ? <>Signed in as <b>{userEmail}</b></> : 'Not signed in')}
         </div>
       </header>
 
@@ -425,7 +447,7 @@ export default function HomePage() {
         <div className="flex items-center gap-2">
           <button
             onClick={handleNewConversation}
-            disabled={!hasSession || confirming}
+            disabled={!hasSession || confirming || sessionLoading}
             className="rounded bg-primary px-3 py-2 text-black text-xs disabled:opacity-50"
           >
             New conversation
@@ -435,7 +457,7 @@ export default function HomePage() {
             className="rounded border px-2 py-2 text-xs"
             value={convId ?? ''}
             onChange={(e) => handleConversationSwitch(e.target.value || null)}
-            disabled={!hasSession || convs.length === 0}
+            disabled={sessionLoading || !hasSession || convs.length === 0}
           >
             {convs.map(c => (
               <option key={c.id} value={c.id}>
@@ -446,7 +468,7 @@ export default function HomePage() {
 
           <button
             onClick={handleDeleteConversation}
-            disabled={!hasSession || !convId}
+            disabled={sessionLoading || !hasSession || !convId}
             className="rounded bg-red-600 px-3 py-2 text-white text-xs disabled:opacity-50"
             title="Delete this conversation"
           >
@@ -493,17 +515,19 @@ export default function HomePage() {
       {/* Upload + Confirm */}
       <section className="rounded-xl border p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm">{hasSession ? '' : 'Loading session…'}</span>
+          <span className="text-sm">
+            {sessionLoading ? 'Loading session…' : (hasSession ? '' : 'Please sign in to upload documents.')}
+          </span>
           <input
             ref={fileInputRef}
             type="file"
             accept=".pdf,.docx"
             onChange={onFileChange}
-            disabled={!hasSession || confirming}
+            disabled={!hasSession || confirming || sessionLoading}
           />
           <button
             onClick={onConfirm}
-            disabled={!hasSession || !convId || !canConfirm || confirming}
+            disabled={sessionLoading || !hasSession || !convId || !canConfirm || confirming}
             className="rounded bg-primary px-3 py-2 text-black text-sm disabled:opacity-50"
           >
             {confirming ? 'Processing…' : 'Confirm'}
