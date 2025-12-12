@@ -14,7 +14,7 @@ router = APIRouter(prefix="/generate-tests", tags=["tests"])
 # -------- Schemas --------
 class GenerateRequest(BaseModel):
     max_per_req: int = 1
-    use_llm: bool = False            # LLM: toggle richer steps/expected
+    use_llm: bool = True            # LLM: toggle richer steps/expected
     temperature: float = 0.2         # LLM: small knob (ignored if use_llm=False)
 
 class TestCase(BaseModel):

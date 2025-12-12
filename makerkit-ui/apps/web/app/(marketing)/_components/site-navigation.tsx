@@ -37,12 +37,14 @@ const links: Record<
     path: string;
   }
 > = {
-  /*
-    FAQ: {
-      label: 'marketing:faq',
-      path: '/faq',
-    },
-     */
+  Features: {
+    label: 'Features',
+    path: '/#features',
+  },
+  FAQ: {
+    label: 'FAQ',
+    path: '/faq',
+  },
 };
 
 export function SiteNavigation() {

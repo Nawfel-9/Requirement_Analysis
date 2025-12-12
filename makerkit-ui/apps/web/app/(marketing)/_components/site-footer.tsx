@@ -8,7 +8,12 @@ export function SiteFooter() {
   return (
     <Footer
       logo={<AppLogo className="w-[85px] md:w-[95px]" />}
-      description={<Trans i18nKey="marketing:footerDescription" />}
+      description={
+        <span>
+          AI-powered requirements engineering. Extract, classify, query, and
+          generate test cases from your specifications.
+        </span>
+      }
       copyright={
         <Trans
           i18nKey="marketing:copyright"
@@ -29,6 +34,19 @@ export function SiteFooter() {
             {
               href: '/auth/sign-up',
               label: <Trans i18nKey="auth:signUp" />,
+            },
+          ],
+        },
+        {
+          heading: 'Resources',
+          links: [
+            {
+              href: '/faq',
+              label: 'FAQ',
+            },
+            {
+              href: 'https://github.com/Nawfel-9/Requirement_Analysis',
+              label: 'GitHub',
             },
           ],
         },

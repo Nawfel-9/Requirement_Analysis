@@ -20,33 +20,39 @@ export const generateMetadata = async () => {
 async function FAQPage() {
   const { t } = await createI18nServerInstance();
 
-  // replace this content with translations
+  // FAQ items for ReqAI - Requirements Engineering Platform
   const faqItems = [
     {
-      // or: t('marketing:faq.question1')
-      question: `Do you offer a free trial?`,
-      // or: t('marketing:faq.answer1')
-      answer: `Yes, we offer a 14-day free trial. You can cancel at any time during the trial period and you won't be charged.`,
+      question: `What is ReqAI?`,
+      answer: `ReqAI is a local-first AI platform for requirements engineering. It helps you extract requirements from documents (PDF, DOCX), classify them automatically, ask questions using RAG (Retrieval-Augmented Generation), and generate test cases with full traceability.`,
     },
     {
-      question: `Can I cancel my subscription?`,
-      answer: `You can cancel your subscription at any time. You can do this from your account settings.`,
+      question: `Does my data leave my network?`,
+      answer: `No. ReqAI is designed with a local-first architecture. All AI processing happens on your infrastructure using Ollama-powered LLMs. Your sensitive specification documents never leave your network.`,
     },
     {
-      question: `Where can I find my invoices?`,
-      answer: `You can find your invoices in your account settings.`,
+      question: `What types of requirements can ReqAI classify?`,
+      answer: `ReqAI supports 13+ requirement types out of the box: functional, functional safety, cybersecurity, timing/real-time, diagnostics (OBD/UDS), interface/HMI, ECU networking, performance, reliability, environmental/EMC, compliance, testing/validation, and security/privacy.`,
     },
     {
-      question: `What payment methods do you accept?`,
-      answer: `We accept all major credit cards and PayPal.`,
+      question: `What document formats are supported?`,
+      answer: `Currently, ReqAI supports PDF, DOCX, and plain text files. The ingestion engine extracts paragraphs, detects requirement IDs, and classifies each requirement automatically.`,
     },
     {
-      question: `Can I upgrade or downgrade my plan?`,
-      answer: `Yes, you can upgrade or downgrade your plan at any time. You can do this from your account settings.`,
+      question: `How does the Q&A feature work?`,
+      answer: `ReqAI uses FAISS for semantic search and your chosen Ollama model for answer generation. When you ask a question, it finds the most relevant requirements, then generates an accurate answer with citations.`,
     },
     {
-      question: `Do you offer discounts for non-profits?`,
-      answer: `Yes, we offer a 50% discount for non-profits. Please contact us to learn more.`,
+      question: `Can I generate test cases automatically?`,
+      answer: `Yes! ReqAI can generate test cases from your requirements. It uses domain-specific templates for HMI, cybersecurity, performance, diagnostics, and more — or you can enable LLM mode for custom step generation.`,
+    },
+    {
+      question: `How do I deploy ReqAI?`,
+      answer: `ReqAI uses Docker Compose for easy deployment. A single command boots the API, Ollama, and optional MLflow server. Check the README for detailed setup instructions.`,
+    },
+    {
+      question: `Is there experiment tracking?`,
+      answer: `Yes. ReqAI integrates with MLflow for telemetry. Every ingestion run is logged with DVC hashes for full reproducibility and audit trails.`,
     },
   ];
 
