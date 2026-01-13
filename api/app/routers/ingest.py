@@ -10,15 +10,12 @@ from typing import List, Optional, Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pathlib import Path
-import os, re, json, hashlib, time
+import re, json, hashlib, time
 import yaml
-import httpx
-import shutil
 
 from ..config import config
 from ..database import get_db, get_db_context
 from ..auth import get_current_user
-from ..dependencies import get_or_create_conversation
 from ..models import Conversation, Document, Requirement as DBRequirement, IngestionRun, Embedding as DBEmbedding
 from uuid import UUID
 import uuid

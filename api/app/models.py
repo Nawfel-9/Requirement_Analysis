@@ -3,11 +3,11 @@
 SQLAlchemy ORM models for Supabase PostgreSQL database.
 """
 from sqlalchemy import (
-    Column, String, Text, Integer, BigInteger, Boolean, TIMESTAMP, 
+    Column, Text, Integer, BigInteger, Boolean, TIMESTAMP, 
     ForeignKey, ARRAY, Index, UniqueConstraint, CheckConstraint, Uuid, JSON
 )
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
-from sqlalchemy.orm import relationship, Mapped, mapped_column
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import TypeDecorator
 import uuid
@@ -45,9 +45,6 @@ class SafeVector(TypeDecorator):
         if dialect.name == "postgresql" and PgVector:
             return dialect.type_descriptor(PgVector(self.dim))
         return dialect.type_descriptor(JSON())
-
-
-from .database import Base
 
 
 class Conversation(Base):

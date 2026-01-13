@@ -121,7 +121,7 @@ def version():
 def get_config():
     """Return non-sensitive configuration."""
     return {
-        "model": config.gemini_model,
+        "model": config.mistral_model,
         "embed_model": config.embed_model,
         "storage_dir": config.storage_dir,
         "mlflow_experiment": config.mlflow_experiment,

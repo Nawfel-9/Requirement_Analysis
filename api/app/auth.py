@@ -6,11 +6,9 @@ from fastapi import Header, HTTPException, status
 from typing import Optional
 import jwt
 from jwt import PyJWTError
-import httpx
 import os
 from functools import lru_cache
 
-from .config import config
 
 
 class SupabaseAuth:

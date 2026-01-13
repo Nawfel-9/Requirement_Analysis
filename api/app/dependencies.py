@@ -9,7 +9,7 @@ from typing import Optional
 from uuid import UUID
 
 from .database import get_db
-from .auth import get_current_user, get_optional_user
+from .auth import get_current_user
 from .models import Conversation
 
 

@@ -9,7 +9,6 @@ from typing import AsyncGenerator
 import os
 from contextlib import asynccontextmanager
 
-from .config import config
 
 # SQLAlchemy Base for ORM models
 Base = declarative_base()

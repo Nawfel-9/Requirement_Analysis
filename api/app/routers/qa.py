@@ -8,15 +8,13 @@ from pydantic import BaseModel
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text, func
-import httpx
 import numpy as np
 import sys
 import json
 
-from ..config import config
 from ..database import get_db
 from ..auth import get_current_user
-from ..models import Conversation, Requirement, Embedding, ChatMessage
+from ..models import Conversation, Requirement, Embedding
 from ..llm_client import get_llm_client
 from uuid import UUID
 

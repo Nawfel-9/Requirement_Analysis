@@ -1,23 +1,27 @@
 # Requirements Engineering Platform
 
-A local-first AI platform that ingests requirements specification documents, indexes them using vector embeddings, enables semantic Q&A, and generates test cases with traceability.
+A local-first AI platform that ingests requirements specification documents, indexes them using vector embeddings, enables semantic Q&A, and generates test cases with full traceability.
+
+> 📘 **For detailed technical documentation** on how the RAG backend works (data flow, database schema, retrieval mechanics, and traceability guarantees), see **[docs/rag-backend.md](docs/rag-backend.md)**.
 
 ## Features
 
-- **Document Ingestion**: Upload PDF/DOCX files to extract requirements
-- **Semantic Search**: RAG-based Q&A using pgvector similarity search
-- **Test Case Generation**: Automated test case creation from requirements
-- **Interactive Review**: Approve/reject workflow for test cases
-- **Traceability**: Full REQ → TEST mapping with export capabilities
+- **Document Ingestion**: Upload PDF/DOCX/TXT/MD files to extract requirements automatically
+- **Smart ID Detection**: Configurable regex patterns + LLM fallback for requirement ID extraction
+- **Semantic Search**: RAG-based Q&A using pgvector similarity search with LLM re-ranking
+- **Multi-Domain Classification**: Keyword lexicon or LLM-based requirement categorization
+- **Test Case Generation**: LLM-powered test creation with domain-specific guidance
+- **Interactive Review**: Approve/reject/edit workflow for test cases with versioning
+- **Traceability**: Full REQ → TEST mapping with CSV export capabilities
 
 ## Architecture
 
 ```
 ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
 │   Next.js UI    │────▶│  FastAPI API    │────▶│    Supabase     │
-│   (MakerKit)    │     │                 │     │  (PostgreSQL)   │
-└─────────────────┘     └────────┬────────┘     └─────────────────┘
-                                 │
+│   (MakerKit)    │     │   (RAG Engine)  │     │  (PostgreSQL +  │
+└─────────────────┘     └────────┬────────┘     │    pgvector)    │
+                                 │              └─────────────────┘
                                  ▼
                         ┌─────────────────┐
                         │   Mistral AI    │
@@ -28,11 +32,22 @@ A local-first AI platform that ingests requirements specification documents, ind
 
 ## Tech Stack
 
-- **Backend**: FastAPI, SQLAlchemy, asyncpg
-- **Database**: Supabase PostgreSQL with pgvector
-- **LLM**: Mistral AI (embeddings + generation)
-- **Frontend**: Next.js 14 (App Router), MakerKit, TailwindCSS
-- **Auth**: Supabase Auth with JWT
+| Layer | Technology |
+|-------|------------|
+| **Backend** | FastAPI, SQLAlchemy 2.0, asyncpg, Pydantic |
+| **Database** | Supabase PostgreSQL with pgvector (HNSW index) |
+| **LLM** | Mistral AI (`mistral-embed` + `mistral-small-latest`) |
+| **Frontend** | Next.js 15 (App Router), MakerKit, TailwindCSS |
+| **Auth** | Supabase Auth with JWT validation |
+
+## Documentation
+
+| Document | Description |
+|----------|-------------|
+| **[README.md](README.md)** (this file) | Setup, configuration, and quick start guide |
+| **[docs/rag-backend.md](docs/rag-backend.md)** | RAG pipeline architecture, database schema, retrieval mechanics |
+| **[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)** | Frontend-backend integration details |
+| **[CLOUD_SUPABASE_SETUP.md](CLOUD_SUPABASE_SETUP.md)** | Supabase cloud deployment guide |
 
 ## Quick Start
 
@@ -143,12 +158,25 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/ingest` | POST | Upload and process documents |
-| `/index` | POST | Build/rebuild embeddings |
-| `/qa` | POST | Ask questions (SSE streaming) |
-| `/tests` | GET/POST/PUT/DELETE | Test case management |
-| `/generate-tests` | POST | Generate test cases |
+| `/ingest` | POST | Upload and process documents (async) |
+| `/index` | POST | Build/rebuild vector embeddings |
+| `/qa` | POST | Semantic Q&A with streaming (SSE) |
+| `/qa/requirements` | GET | List all requirements for a conversation |
+| `/tests` | GET/POST/PUT/DELETE | Test case CRUD operations |
+| `/generate-tests` | POST | Generate test cases from requirements |
+| `/generate-tests/coverage` | GET | Get test coverage report |
 | `/conversations` | GET/POST/DELETE | Conversation management |
+| `/health` | GET | Health check with DB status |
+| `/config` | GET | Non-sensitive configuration |
+
+> 📘 For detailed explanation of how these endpoints interact with the RAG pipeline, see [docs/rag-backend.md](docs/rag-backend.md).
+
+## Configuration Files
+
+| File | Purpose |
+|------|---------|
+| `assets/id_patterns.yaml` | Regex patterns for requirement ID detection |
+| `assets/automotive_types.yaml` | Keyword lexicon for requirement classification |
 
 ## Running Tests
 
@@ -162,6 +190,11 @@ pytest tests/ -v
 ```bash
 docker-compose up -d
 ```
+
+## Further Reading
+
+- **[RAG Backend Architecture](docs/rag-backend.md)**: Deep dive into the ingestion pipeline, database schema, vector search mechanics, and traceability guarantees
+- **[Integration Guide](INTEGRATION_GUIDE.md)**: How the frontend communicates with the backend
 
 ## License
 

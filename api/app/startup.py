@@ -3,10 +3,7 @@
 Startup validation utilities for the Requirements Engineering platform.
 Validates all mandatory dependencies before application starts.
 """
-import os
 import httpx
-import subprocess
-from pathlib import Path
 
 from .config import config
 

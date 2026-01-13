@@ -1,11 +1,10 @@
 """
 LLM Client Abstraction Layer
-Supports Google Gemini (Cloud).
+Supports Mistral AI with round-robin load balancing across multiple API keys.
 """
 from abc import ABC, abstractmethod
 from typing import Optional, Dict, Any, AsyncGenerator
 from app.config import config
-import json
 
 
 class LLMClient(ABC):
