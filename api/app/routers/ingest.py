@@ -741,7 +741,10 @@ async def ingest(
             conversation = result.scalar_one_or_none()
         
         if not conversation:
-            conversation = Conversation(user_id=user_id, title="New Conversation", ready=False)
+            # Derive title from filename (strip extension)
+            import re
+            title = re.sub(r'\.[^/.]+$', '', file.filename or "").strip() or "Conversation"
+            conversation = Conversation(user_id=user_id, title=title, ready=False)
             db.add(conversation)
             await db.commit()
             await db.refresh(conversation)
