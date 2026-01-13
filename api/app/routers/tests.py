@@ -79,73 +79,96 @@ def _test_id_for(req_id: str, idx: int = 1) -> str:
 def _get_domain_guidance(rtype: str) -> str:
     """
     Return domain-specific test guidance based on requirement type.
-    Helps LLM generate more relevant and specific test steps.
+    
+    This function provides testing guidance that works across domains:
+    - Automotive (ISO 26262, ISO/SAE 21434)
+    - Software (general web/mobile/backend)
+    - Other domains automatically
+    
+    The LLM will adapt test generation based on the guidance + requirement context.
     """
     rtype_lower = rtype.lower() if rtype else ""
     
-    if "functional_safety" in rtype_lower or "safety" in rtype_lower:
-        return """DOMAIN: Functional Safety (ISO 26262)
-- Consider ASIL levels and safety goals
+    # ============ SAFETY & RELIABILITY ============
+    if "safety" in rtype_lower or "functional_safety" in rtype_lower:
+        return """DOMAIN: Safety-Critical Systems
+- Consider safety integrity levels (ASIL, SIL, DAL)
 - Include fault injection and failure mode testing
-- Verify FTTI (Fault Tolerant Time Interval) compliance
-- Test diagnostic coverage (SPFM, LFM metrics)
-- Include safe state transition verification"""
+- Verify fault detection time and safe state transitions
+- Test diagnostic coverage and redundancy mechanisms
+- Include hazard mitigation verification"""
     
-    elif "cybersecurity" in rtype_lower or "security" in rtype_lower:
-        return """DOMAIN: Cybersecurity (ISO/SAE 21434)
+    # ============ SECURITY ============
+    elif "security" in rtype_lower or "cybersecurity" in rtype_lower:
+        return """DOMAIN: Security & Cybersecurity
 - Test authentication and authorization mechanisms
-- Verify encryption (TLS, key management, HSM)
-- Include penetration test scenarios
-- Test secure boot and firmware integrity
-- Verify threat mitigations from TARA"""
+- Verify encryption (in-transit and at-rest)
+- Include penetration testing scenarios
+- Test input validation and sanitization (SQL injection, XSS)
+- Verify secure defaults and least privilege"""
     
+    # ============ PERFORMANCE & TIMING ============
     elif "timing" in rtype_lower or "performance" in rtype_lower or "realtime" in rtype_lower:
-        return """DOMAIN: Timing & Performance
-- Measure actual latency with high-precision timers
-- Test under various load conditions (idle, 50%, 100%)
-- Verify jitter and deadline compliance
-- Include stress testing with concurrent operations
-- Record P95/P99 percentile measurements"""
+        return """DOMAIN: Performance & Real-Time
+- Measure actual latency/throughput with precise instrumentation
+- Test under various load conditions (idle, typical, peak, stress)
+- Verify response time requirements and jitter
+- Include scalability testing (concurrent users/requests)
+- Record percentile measurements (P50, P95, P99)"""
     
-    elif "diagnostics" in rtype_lower or "uds" in rtype_lower or "obd" in rtype_lower:
-        return """DOMAIN: Diagnostics (ISO 14229 / ISO 15765)
-- Test UDS service requests and responses
-- Verify DTC storage, reading, and clearing
-- Test diagnostic session transitions
-- Include negative response code verification
-- Test DoIP/CAN/LIN protocol compliance"""
+    # ============ USABILITY & UX ============
+    elif "usability" in rtype_lower or "interface" in rtype_lower or "hmi" in rtype_lower:
+        return """DOMAIN: Usability & User Interface
+- Test user workflows end-to-end
+- Verify responsive design (mobile/tablet/desktop)
+- Test accessibility (WCAG, keyboard navigation, screen readers)
+- Include error message clarity and guidance
+- Verify visual consistency and readability"""
     
-    elif "interface" in rtype_lower or "hmi" in rtype_lower:
-        return """DOMAIN: HMI / User Interface
-- Test visual element rendering and layout
-- Verify user input response times
-- Test accessibility (contrast, readability)
-- Include different display modes/resolutions
-- Verify tell-tale and warning displays"""
+    # ============ RELIABILITY & AVAILABILITY ============
+    elif "reliability" in rtype_lower or "availability" in rtype_lower:
+        return """DOMAIN: Reliability & Availability
+- Test error handling and recovery mechanisms
+- Verify failover and redundancy
+- Include stress testing and endurance testing
+- Test graceful degradation under failures
+- Verify data consistency and backup/restore"""
     
-    elif "network" in rtype_lower or "can" in rtype_lower or "lin" in rtype_lower:
-        return """DOMAIN: ECU Networking (CAN/LIN/FlexRay)
-- Test message transmission and reception
-- Verify bus load under various conditions
-- Test gateway routing and filtering
-- Include error frame handling
-- Verify network management (sleep/wake)"""
+    # ============ COMPATIBILITY & INTEGRATION ============
+    elif "compatibility" in rtype_lower or "integration" in rtype_lower:
+        return """DOMAIN: Compatibility & Integration
+- Test with different versions/platforms
+- Verify API contract compliance
+- Include backward/forward compatibility testing
+- Test data format conversions
+- Verify protocol compliance and interoperability"""
     
+    # ============ COMPLIANCE & REGULATORY ============
     elif "compliance" in rtype_lower or "regulatory" in rtype_lower:
         return """DOMAIN: Regulatory Compliance
-- Reference specific regulation clauses
-- Include measurement against regulatory limits
+- Reference specific regulation/standard clauses
+- Measure against regulatory limits/thresholds
 - Test across required operating conditions
-- Document evidence for homologation
-- Verify labeling and documentation requirements"""
+- Document evidence for audits/certification
+- Verify traceability to requirements"""
     
+    # ============ MAINTAINABILITY ============
+    elif "maintainability" in rtype_lower or "diagnostic" in rtype_lower:
+        return """DOMAIN: Maintainability & Diagnostics
+- Test logging and monitoring capabilities
+- Verify error reporting and diagnostic data
+- Include testability (unit test, integration test hooks)
+- Test configuration management
+- Verify documentation accuracy"""
+    
+    # ============ FUNCTIONAL (DEFAULT) ============
     else:
-        return """DOMAIN: General Functional Testing
+        return """DOMAIN: Functional Testing
 - Verify the specific functionality described
-- Test normal operation conditions
-- Include boundary value analysis
-- Test error handling and recovery
-- Verify state transitions if applicable"""
+- Test normal/happy path operation
+- Include boundary value analysis and edge cases
+- Test error handling and invalid inputs
+- Verify state transitions and data flow"""
 
 
 def _template_steps_for_requirement(req_text: str, rtype: str, variation: int = 0) -> tuple:

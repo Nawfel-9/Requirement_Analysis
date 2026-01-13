@@ -72,6 +72,7 @@ def _kw_hits(s: str, kw: str) -> int:
     return len(re.findall(pat, s))
 
 def classify_types(text: str, lexicon: dict, top_k: int = 2, min_score: int = 2):
+    """Keyword-based classification using lexicon."""
     s = text.lower()
     scores = {}
     for label, cfg in lexicon.items():
@@ -85,6 +86,79 @@ def classify_types(text: str, lexicon: dict, top_k: int = 2, min_score: int = 2)
     labels = [l for l, _ in ranked[:top_k]]
     primary = labels[0] if labels else ("functional" if (SHALL.search(text) or SHOULD.search(text)) else "other")
     return primary, labels
+
+async def _llm_classify_requirement(text: str) -> tuple[str, list[str]]:
+    """
+    LLM-based requirement classification (domain-agnostic).
+    
+    Uses LLM to classify requirements without needing domain-specific lexicons.
+    Works for any domain automatically.
+    
+    Returns:
+        (primary_category, all_categories)
+    """
+    prompt = f"""Classify this requirement into 1-3 categories.
+
+REQUIREMENT:
+{text}
+
+CATEGORIES (choose the most relevant):
+- functional: Core features, capabilities, behaviors
+- performance: Speed, throughput, latency, scalability
+- security: Authentication, authorization, encryption, vulnerabilities
+- usability: User experience, accessibility, ease of use
+- reliability: Availability, fault tolerance, error handling
+- maintainability: Code quality, documentation, testability
+- compatibility: Integration, cross-platform, interoperability
+- compliance: Standards, regulations, legal requirements
+- safety: Hazard prevention, fault detection, fail-safe mechanisms
+- timing: Real-time constraints, deadlines, response times
+
+RETURN FORMAT (JSON only, no explanation):
+{{
+  "primary": "most_relevant_category",
+  "all": ["category1", "category2"]
+}}
+
+JSON:"""
+
+    try:
+        from app.llm_client import get_llm_client
+        llm = get_llm_client()
+        
+        result = await llm.generate(prompt, stream=False)
+        response_text = result.get("response", "")
+        
+        # Parse JSON from response
+        import json
+        match = re.search(r'\{.*\}', response_text, re.DOTALL)
+        if match:
+            data = json.loads(match.group(0))
+            primary = data.get("primary", "functional")
+            all_categories = data.get("all", [primary])
+            
+            # Validate categories
+            valid_categories = {
+                "functional", "performance", "security", "usability",
+                "reliability", "maintainability", "compatibility", 
+                "compliance", "safety", "timing"
+            }
+            
+            primary = primary if primary in valid_categories else "functional"
+            all_categories = [c for c in all_categories if c in valid_categories]
+            
+            if not all_categories:
+                all_categories = [primary]
+            
+            return primary, all_categories
+    
+    except Exception as e:
+        print(f"⚠️ LLM classification failed: {e}")
+    
+    # Fallback: simple heuristic
+    if SHALL.search(text) or SHOULD.search(text):
+        return "functional", ["functional"]
+    return "other", ["other"]
 
 def normalize_chunk_text(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip()
@@ -591,14 +665,25 @@ async def detect_requirements(chunks, use_llm: bool = False):
             unique_reqs.append(r)
     reqs = unique_reqs
     
-    # Classification
+    # Classification (with LLM fallback)
     lexicon_path = Path(config.storage_dir) / config.lexicon_file
     lexicon = load_type_lexicon(lexicon_path)
     
-    for r in reqs:
-        primary, labels = classify_types(r["text"], lexicon)
-        r["rtype_primary"] = primary
-        r["rtypes"] = labels
+    # Use LLM classification if lexicon is empty or unavailable
+    use_llm_classification = not lexicon or len(lexicon) == 0
+    
+    if use_llm_classification:
+        print("🤖 Using LLM-based classification (domain-agnostic)...")
+        for r in reqs:
+            primary, labels = await _llm_classify_requirement(r["text"])
+            r["rtype_primary"] = primary
+            r["rtypes"] = labels
+    else:
+        print(f"📚 Using keyword-based classification with {len(lexicon)} categories...")
+        for r in reqs:
+            primary, labels = classify_types(r["text"], lexicon)
+            r["rtype_primary"] = primary
+            r["rtypes"] = labels
     
     return reqs
 

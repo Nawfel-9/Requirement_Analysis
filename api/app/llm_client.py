@@ -82,12 +82,27 @@ class MistralClient(LLMClient):
         return {"embedding": resp.data[0].embedding}
 
 
+# Global counter for round-robin key selection
+_key_index = 0
+
 def get_llm_client() -> LLMClient:
-    """Factory function to get the configured LLM client."""
-    if not config.mistral_api_key:
-        raise ValueError("MISTRAL_API_KEY not set in environment")
-        
+    """
+    Factory function to get the configured LLM client with load balancing.
+    
+    If multiple API keys are configured, distributes requests evenly
+    using round-robin selection.
+    """
+    global _key_index
+    
+    api_keys = config.get_mistral_api_keys()
+    if not api_keys:
+        raise ValueError("No MISTRAL_API_KEY configured in environment")
+    
+    # Round-robin selection
+    selected_key = api_keys[_key_index % len(api_keys)]
+    _key_index += 1
+    
     return MistralClient(
-        api_key=config.mistral_api_key,
+        api_key=selected_key,
         model=config.mistral_model
     )

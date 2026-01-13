@@ -26,6 +26,7 @@ def _env_list(name: str, default: list[str]) -> list[str]:
 class AppConfig(BaseModel):
     # Mistral Configuration
     mistral_api_key: str | None = os.getenv("MISTRAL_API_KEY")
+    mistral_api_key_2: str | None = os.getenv("MISTRAL_API_KEY_2")  # Second key for load balancing
     mistral_model: str = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
     embed_model: str = "mistral-embed"
     
@@ -75,6 +76,15 @@ class AppConfig(BaseModel):
                 return v or ""
             raise ValueError("MISTRAL_API_KEY not set in environment")
         return v
+    
+    def get_mistral_api_keys(self) -> list[str]:
+        """Get all configured Mistral API keys for load balancing."""
+        keys = []
+        if self.mistral_api_key:
+            keys.append(self.mistral_api_key)
+        if self.mistral_api_key_2:
+            keys.append(self.mistral_api_key_2)
+        return keys
 
 
 config = AppConfig()
