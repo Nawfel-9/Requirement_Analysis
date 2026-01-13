@@ -1,248 +1,182 @@
-# api/app/routers/index.py
-from fastapi import APIRouter, Header
+# api/app/routers/index_db.py
+"""
+Database-backed version of index router.
+Replaces FAISS file storage with PostgreSQL pgvector.
+"""
+from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel
-from pathlib import Path
-from typing import List, Dict, Any
-from ..config import config
-from ..session import get_conversation_dir
-import faiss, json, numpy as np, httpx, hashlib, time, os
+from typing import List, Optional
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
+import numpy as np
+import httpx
+import time
 
-# MLflow is optional: if not installed, logging is skipped gracefully
-try:
-    import mlflow  # type: ignore
-    _MLFLOW_OK = True
-except Exception:
-    _MLFLOW_OK = False
+from ..config import config
+from ..database import get_db
+from ..auth import get_current_user
+from ..models import Conversation, Requirement, Embedding
+from uuid import UUID
 
 router = APIRouter(prefix="/index", tags=["index"])
 
 class IndexRequest(BaseModel):
     mode: str = "rebuild"          # "rebuild" | "append"
-    dedupe_by: str = "id"          # "id" | "text_hash"
+    dedupe_by: str = "id"          # "id" | "embedding_exists"
 
-INDEX_NAME = "req_index.faiss"
-META_NAME  = "req_index.meta.json"
+class IndexResult(BaseModel):
+    total_indexed: int
+    embeddings_created: int
+    mode: str
+    elapsed_sec: float
 
-def _text_hash(s: str) -> str:
-    return hashlib.md5(s.encode("utf-8")).hexdigest()
+def _normalize(mat: np.ndarray) -> np.ndarray:
+    """L2-normalize each row for cosine similarity."""
+    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+    norms = np.where(norms == 0, 1, norms)
+    return mat / norms
 
-def _load_reqs(reqs_path: Path) -> List[Dict[str, Any]]:
-    return [json.loads(line) for line in reqs_path.open(encoding="utf-8")]
+async def _embed_text(text: str, model: str) -> List[float]:
+    """Embed a single text via LLM client."""
+    from app.llm_client import get_llm_client
+    llm = get_llm_client()
+    
+    result = await llm.embed(text[:1000])
+    embedding_vector = result.get("embedding")
+    
+    if not embedding_vector:
+        raise RuntimeError(f"Embedding generation failed")
+    
+    # Normalize for cosine similarity
+    embedding = np.array(embedding_vector, dtype="float32")
+    normalized = _normalize(embedding.reshape(1, -1))[0]
+    return normalized.tolist()
 
-def _load_meta(meta_path: Path) -> Dict[str, Any]:
-    if not meta_path.exists():
-        return {"seen_keys": [], "count": 0, "dim": None}
-    return json.loads(meta_path.read_text(encoding="utf-8"))
-
-def _save_meta(meta_path: Path, meta: Dict[str, Any]):
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-
-async def _embed_many(texts: List[str], model: str) -> np.ndarray:
-    """Embed a list of texts via Ollama. Sequential calls (Ollama embeddings are not batched)."""
-    embs = []
-    async with httpx.AsyncClient() as client:
-        for t in texts:
-            r = await client.post(
-                "http://ollama:11434/api/embeddings",
-                json={"model": model, "prompt": t[:1000]},
-                timeout=60,
+@router.post("", response_model=IndexResult)
+async def build_index(
+    body: IndexRequest,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """
+    Build or update embeddings index for requirements.
+    Uses pgvector for storage instead of FAISS.
+    """
+    import sys
+    
+    print(f"🚀 DEBUG INDEX: Endpoint called with mode={body.mode}, conv_id={x_conversation_id}")
+    sys.stdout.flush()
+    
+    try:
+        t0 = time.time()
+        
+        # Get conversation
+        if not x_conversation_id:
+            raise HTTPException(status_code=400, detail="x-conversation-id header required")
+        
+        user_id = UUID(user["user_id"])
+        conv_id = UUID(x_conversation_id)
+        
+        print(f"🔍 DEBUG INDEX: user_id={user_id}, conv_id={conv_id}")
+        sys.stdout.flush()
+        
+        result = await db.execute(
+            select(Conversation).where(
+                Conversation.id == conv_id,
+                Conversation.user_id == user_id
             )
-            ej = r.json()
-            if "embedding" not in ej:
-                raise RuntimeError(f"Embedding error: {ej}")
-            embs.append(np.array(ej["embedding"], dtype="float32"))
-    return np.vstack(embs) if embs else np.zeros((0, 0), dtype="float32")
-
-@router.post("")
-async def build_index(body: IndexRequest,x_session_id: str | None = Header(default=None),x_conversation_id: str | None = Header(default=None)):
-    t0 = time.time()
-    base = get_conversation_dir(x_session_id, x_conversation_id)
-    reqs_path = base / "reqs.jsonl"
-    index_dir = base / "indexes"
-    index_dir.mkdir(parents=True, exist_ok=True)
-    index_path = index_dir / INDEX_NAME
-    meta_path  = index_dir / META_NAME
-
-    if not reqs_path.exists():
-        return {"error": "No reqs.jsonl found. Run /ingest first."}
-
-    reqs = _load_reqs(reqs_path)
-
-    # 1) Deduping key per item
-    def key_of(item: Dict[str, Any]) -> str:
-        if body.dedupe_by == "text_hash":
-            return _text_hash(item.get("text", ""))
-        return item.get("id") or _text_hash(item.get("text", ""))
-
-    # 2) Load meta; decide what to index
-    meta = _load_meta(meta_path)
-
-    if body.mode == "rebuild" or not index_path.exists():
-        # Dedupe on rebuild to avoid indexing duplicates from reqs.jsonl
-        seen = set()
-        to_index = []
-        for r in reqs:
-            k = key_of(r)
-            if k in seen:
-                continue
-            seen.add(k)
-            to_index.append(r)
-        seen_keys = []  # starting fresh
-        index = None    # will recreate
-    else:
-        # append mode
-        seen = set(meta.get("seen_keys", []))
-        to_index = [r for r in reqs if key_of(r) not in seen]
-        seen_keys = meta.get("seen_keys", [])
-        index = faiss.read_index(str(index_path))
-
-    # 3) Nothing to do?
-    if not to_index and body.mode == "append" and index_path.exists():
-        out = {
-            "mode": body.mode,
-            "added": 0,
-            "skipped": len(reqs),
-            "count_total": meta.get("count", 0),
-            "index_path": str(index_path),
-            "message": "No new items to append (all seen)."
-        }
-        # MLflow (optional)
-        if _MLFLOW_OK:
-            try:
-                mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
-                mlflow.set_experiment("indexing")
-                with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
-                    mlflow.log_params({
-                        "mode": body.mode,
-                        "dedupe_by": body.dedupe_by,
-                        "embed_model": config.embed_model,
-                    })
-                    mlflow.log_metrics({
-                        "added": 0,
-                        "skipped": len(reqs),
-                        "count_total": meta.get("count", 0),
-                        "duration_sec": round(time.time() - t0, 3),
-                    })
-                    # artifacts (index/meta may already exist)
-                    if index_path.exists():
-                        mlflow.log_artifact(str(index_path))
-                    if meta_path.exists():
-                        mlflow.log_artifact(str(meta_path))
-            except Exception:
-                pass
-        return out
-
-    # 4) Embed texts
-    texts = [r.get("text", "") for r in to_index]
-    if not texts:
-        # rebuild but empty file?
+        )
+        conversation = result.scalar_one_or_none()
+        if not conversation:
+            # Create the conversation if it doesn't exist
+            conversation = Conversation(id=conv_id, user_id=user_id, title="New Conversation", ready=False)
+            db.add(conversation)
+            await db.flush()
+            await db.refresh(conversation)
+        
+        # Load requirements for this conversation
+        result = await db.execute(
+            select(Requirement).where(Requirement.conversation_id == conv_id)
+        )
+        requirements = result.scalars().all()
+        
+        print(f"🔍 DEBUG INDEX: Found {len(requirements)} requirements")
+        sys.stdout.flush()
+        
+        if not requirements:
+            return IndexResult(
+                total_indexed=0,
+                embeddings_created=0,
+                mode=body.mode,
+                elapsed_sec=round(time.time() - t0, 3)
+            )
+        
+        # Determine which requirements need embedding
+        to_embed = []
+        
         if body.mode == "rebuild":
-            empty = faiss.IndexFlatL2(1)  # placeholder dim; won't be used
-            faiss.write_index(empty, str(index_path))
-            _save_meta(meta_path, {"seen_keys": [], "count": 0, "dim": None})
-            out = {"mode": body.mode, "added": 0, "skipped": 0, "count_total": 0, "index_path": str(index_path)}
-            if _MLFLOW_OK:
-                try:
-                    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
-                    mlflow.set_experiment("indexing")
-                    with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
-                        mlflow.log_params({
-                            "mode": body.mode,
-                            "dedupe_by": body.dedupe_by,
-                            "embed_model": config.embed_model,
-                        })
-                        mlflow.log_metrics({"added": 0, "skipped": 0, "count_total": 0, "duration_sec": round(time.time() - t0, 3)})
-                        mlflow.log_artifact(str(index_path))
-                        mlflow.log_artifact(str(meta_path))
-                except Exception:
-                    pass
-            return out
-        # append with no new texts
-        out = {
-            "mode": body.mode, "added": 0, "skipped": len(reqs),
-            "count_total": meta.get("count", 0), "index_path": str(index_path)
-        }
-        if _MLFLOW_OK:
+            # Delete existing embeddings using SQLAlchemy (prevents SQL injection)
+            from sqlalchemy import delete
+            await db.execute(
+                delete(Embedding).where(Embedding.conversation_id == conv_id)
+            )
+            to_embed = requirements
+        else:  # append mode
+            # Only embed requirements that don't have embeddings yet
+            for req in requirements:
+                result = await db.execute(
+                    select(Embedding).where(
+                        Embedding.requirement_id == req.id,
+                        Embedding.model_name == config.embed_model
+                    )
+                )
+                existing = result.scalar_one_or_none()
+                if not existing:
+                    to_embed.append(req)
+        
+        
+        # Create embeddings
+        embeddings_created = 0
+        print(f"🔍 DEBUG INDEX: Creating embeddings for {len(to_embed)} requirements...")
+        sys.stdout.flush()
+        
+        for i, req in enumerate(to_embed, 1):
             try:
-                mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
-                mlflow.set_experiment("indexing")
-                with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
-                    mlflow.log_params({
-                        "mode": body.mode,
-                        "dedupe_by": body.dedupe_by,
-                        "embed_model": config.embed_model,
-                    })
-                    mlflow.log_metrics({
-                        "added": 0,
-                        "skipped": len(reqs),
-                        "count_total": meta.get("count", 0),
-                        "duration_sec": round(time.time() - t0, 3),
-                    })
-                    if index_path.exists():
-                        mlflow.log_artifact(str(index_path))
-                    if meta_path.exists():
-                        mlflow.log_artifact(str(meta_path))
-            except Exception:
-                pass
-        return out
-
-    mat = await _embed_many(texts, config.embed_model)
-    dim = mat.shape[1] if mat.size else None
-
-    # 5) Create or append index
-    if body.mode == "rebuild" or not index_path.exists():
-        index = faiss.IndexFlatL2(dim)
-        index.add(mat)
-        faiss.write_index(index, str(index_path))
-        # meta from scratch
-        new_seen = [key_of(r) for r in to_index]
-        meta = {"seen_keys": new_seen, "count": len(new_seen), "dim": dim}
-        _save_meta(meta_path, meta)
-        out = {
-            "mode": body.mode, "added": len(to_index), "skipped": 0,
-            "count_total": len(to_index), "dim": dim, "index_path": str(index_path)
-        }
-    else:
-        # append mode (check dimension)
-        if meta.get("dim") is not None and meta["dim"] != dim:
-            return {"error": f"Dimension mismatch: existing={meta['dim']} new={dim}"}
-        index.add(mat)
-        faiss.write_index(index, str(index_path))
-        # extend meta
-        add_keys = [key_of(r) for r in to_index]
-        meta["seen_keys"] = seen_keys + add_keys
-        meta["count"] = len(meta["seen_keys"])
-        meta["dim"] = dim
-        _save_meta(meta_path, meta)
-        out = {
-            "mode": body.mode, "added": len(to_index),
-            "skipped": len(reqs) - len(to_index),
-            "count_total": meta["count"], "dim": dim,
-            "index_path": str(index_path)
-        }
-
-    # 6) MLflow logging (optional)
-    if _MLFLOW_OK:
-        try:
-            mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
-            mlflow.set_experiment("indexing")
-            with mlflow.start_run(run_name=f"{body.mode}-{body.dedupe_by}"):
-                mlflow.log_params({
-                    "mode": body.mode,
-                    "dedupe_by": body.dedupe_by,
-                    "embed_model": config.embed_model,
-                })
-                mlflow.log_metrics({
-                    "added": out.get("added", 0),
-                    "skipped": out.get("skipped", 0),
-                    "count_total": out.get("count_total", 0),
-                    "dim": dim or 0,
-                    "duration_sec": round(time.time() - t0, 3),
-                })
-                mlflow.log_artifact(str(index_path))
-                mlflow.log_artifact(str(meta_path))
-        except Exception:
-            # Never fail the endpoint because of MLflow
-            pass
-
-    return out
+                # Generate embedding
+                print(f"  Embedding {i}/{len(to_embed)}: {req.req_id[:30]}...")
+                sys.stdout.flush()
+                embedding_vector = await _embed_text(req.text, config.embed_model)
+                print(f"  ✅ Generated {len(embedding_vector)}-dim vector")
+                sys.stdout.flush()
+                
+                # Store in database
+                embedding = Embedding(
+                    conversation_id=conv_id,
+                    requirement_id=req.id,
+                    model_name=config.embed_model,
+                    embedding=embedding_vector
+                )
+                db.add(embedding)
+                embeddings_created += 1
+            except Exception as e:
+                print(f"  ❌ Failed to embed {req.req_id}: {e}")
+                sys.stdout.flush()
+        
+        await db.commit()
+        print(f"✅ DEBUG INDEX: Committed {embeddings_created} embeddings to database")
+        sys.stdout.flush()
+        
+        return IndexResult(
+            total_indexed=len(requirements),
+            embeddings_created=embeddings_created,
+            mode=body.mode,
+            elapsed_sec=round(time.time() - t0, 3)
+        )
+    
+    except Exception as e:
+        print(f"❌ DEBUG INDEX ERROR: {type(e).__name__}: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        sys.stdout.flush()
+        raise

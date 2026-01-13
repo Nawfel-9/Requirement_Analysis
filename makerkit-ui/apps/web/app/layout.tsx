@@ -20,13 +20,15 @@ export default async function RootLayout({
   const className = getClassName(theme);
 
   return (
-    <html lang={language} className={className}>
-      <body>
-        <RootProviders theme={theme} lang={language}>
-          {children}
-        </RootProviders>
+    <html lang={language} className={className} style={{ backgroundColor: '#111827', minHeight: '100%' }}>
+      <body style={{ backgroundColor: '#111827', minHeight: '100vh' }}>
+        <div style={{ minHeight: '100vh', backgroundColor: '#111827' }}>
+          <RootProviders theme={theme} lang={language}>
+            {children}
+          </RootProviders>
 
-        <Toaster richColors={true} theme={theme} position="top-center" />
+          <Toaster richColors={true} theme={theme} position="top-center" />
+        </div>
       </body>
     </html>
   );
@@ -45,7 +47,7 @@ function getClassName(theme?: string) {
     [],
   );
 
-  return cn('bg-background min-h-screen antialiased', ...font, {
+  return cn('bg-gray-900 min-h-screen antialiased', ...font, {
     dark,
     light,
   });

@@ -1,314 +1,992 @@
-# api/app/routers/tests.py
-from fastapi import APIRouter, Header
-from fastapi.responses import StreamingResponse, PlainTextResponse, Response
+# api/app/routers/tests_db.py
+"""
+Database-backed test generation router with interactive editing support.
+"""
+from fastapi import APIRouter, Depends, HTTPException, Header, Body
+from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
-from typing import List, Dict, Any, Literal
-from pathlib import Path
-from ..config import config
-from ..session import get_conversation_dir
-import json, hashlib, io, csv, httpx
+from typing import List, Dict, Optional, Literal
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+import io, csv
 from openpyxl import Workbook
 
-router = APIRouter(prefix="/generate-tests", tags=["tests"])
+from ..config import config
+from ..database import get_db
+from ..auth import get_current_user
+from ..models import Conversation, Requirement, TestCase as DBTestCase
+from uuid import UUID
 
-# -------- Schemas --------
+router = APIRouter(prefix="/tests", tags=["tests"])
+
+# Keep backward compatibility with old /generate-tests endpoint
+generate_router = APIRouter(prefix="/generate-tests", tags=["tests"])
+
 class GenerateRequest(BaseModel):
     max_per_req: int = 1
-    use_llm: bool = True            # LLM: toggle richer steps/expected
-    temperature: float = 0.2         # LLM: small knob (ignored if use_llm=False)
+    use_llm: bool = False  # Simplified for now
 
-class TestCase(BaseModel):
-    id: str
-    req_id: str
+class TestCaseResponse(BaseModel):
+    id: str  # UUID
+    test_id: str  # TEST-001-01
+    req_id: str  # REQ-001
     title: str
     priority: Literal["must","should","may","unspecified"] = "unspecified"
     rtypes: List[str] = []
     steps: List[str]
     expected: str
+    status: Literal["pending", "approved", "rejected"] = "pending"
+    is_manual: bool = False
+    is_edited: bool = False
+    version: int = 1
+    created_at: str
+    updated_at: str
+
+class TestCaseUpdate(BaseModel):
+    title: Optional[str] = None
+    steps: Optional[List[str]] = None
+    expected: Optional[str] = None
+    priority: Optional[Literal["must","should","may","unspecified"]] = None
+
+class TestCaseCreate(BaseModel):
+    req_id: str  # Link to requirement
+    title: str
+    steps: List[str]
+    expected: str
+    priority: Literal["must","should","may","unspecified"] = "unspecified"
 
 class GenerateResult(BaseModel):
     total_requirements: int
     total_tests: int
     coverage_req_to_test: float
-    tests_path: str
-    traceability: Dict[str, List[str]]  # REQ -> [TEST ids]
+    traceability: Dict[str, List[str]]
 
-# -------- Helpers --------
-def _load_reqs(path: Path) -> List[Dict[str, Any]]:
-    return [json.loads(line) for line in path.open(encoding="utf-8")] if path.exists() else []
+class CoverageReport(BaseModel):
+    """Coverage reporting for test case generation."""
+    total_requirements: int
+    total_tests: int
+    total_manual_tests: int
+    total_auto_tests: int
+    uncovered_req_ids: List[str]
+    coverage_percentage: float
+    breakdown_by_status: Dict[str, int]  # {pending: N, approved: M, rejected: K}
 
-def _hash_to_num(s: str) -> int:
-    import hashlib
-    return int(hashlib.md5(s.encode("utf-8")).hexdigest()[:6], 16)
 
 def _test_id_for(req_id: str, idx: int = 1) -> str:
     return f"TEST-{req_id.replace('REQ-','')}-{idx:02d}"
 
-def _template_for(req: Dict[str, Any]) -> Dict[str, Any]:
-    text = req.get("text", "").strip()
-    rtypes = req.get("rtypes", [])
-    pri = req.get("priority", "unspecified")
-    rt = (rtypes[0] if rtypes else req.get("rtype_primary", "other")).lower()
-
-    if "interface_hmi" in rt:
-        steps = [
-            "Launch the application.",
-            "Authenticate with a valid user.",
-            "Navigate to the HMI main screen.",
-            f"Verify UI elements related to: \"{text[:120]}\"."
-        ]
-        expected = "HMI displays required elements/behavior as specified; no visual/functional defects."
-    elif "cybersecurity" in rt:
-        steps = [
-            "Prepare test certificates/keys as needed.",
-            "Perform the operation described by the requirement.",
-            "Observe secure channel / cryptographic control (TLS, encryption)."
-        ]
-        expected = "Operation succeeds only via required secure mechanism; insecure paths are blocked."
-    elif ("timing_realtime" in rt) or ("performance" in rt):
-        steps = [
-            "Set nominal load conditions.",
-            f"Trigger the described action: \"{text[:120]}\" over N=100 iterations.",
-            "Measure latency and jitter."
-        ]
-        expected = "Latency and jitter remain within specified thresholds."
-    elif "diagnostics_obd_uds" in rt:
-        steps = [
-            "Connect UDS-capable diagnostic tool to ECU.",
-            "Send the specified service request (e.g., ReadDataByIdentifier).",
-            "Capture and verify response."
-        ]
-        expected = "Response complies with specified UDS/OBD service format and values."
-    elif "interfaces_ecu_networking" in rt:
-        steps = [
-            "Connect to specified network (CAN/LIN/FlexRay/DoIP).",
-            "Send/receive described frames/messages.",
-            "Verify arbitration IDs, payloads, timing."
-        ]
-        expected = "Messages conform to specified interface (IDs, payload, timing) without errors."
+def _template_steps_for_requirement(req_text: str, rtype: str, variation: int = 0) -> tuple:
+    """Generate template test steps based on requirement type.
+    
+    Args:
+        req_text: Full requirement text
+        rtype: Requirement type (e.g., 'interface_hmi', 'cybersecurity')
+        variation: Test variation index (0, 1, 2...) to generate different test approaches
+    
+    Returns:
+        Tuple of (steps: List[str], expected: str)
+    """
+    # Variation strategies: 0=happy path, 1=boundary/edge case, 2=negative/error case
+    variation_suffixes = [
+        "(normal operation)",
+        "(boundary condition)", 
+        "(error handling)"
+    ]
+    suffix = variation_suffixes[variation % len(variation_suffixes)]
+    
+    if "interface_hmi" in rtype.lower():
+        if variation == 0:
+            steps = [
+                "Launch the application in normal mode.",
+                "Authenticate with a valid user account.",
+                f"Verify that the UI displays all required elements as described: {req_text}",
+                "Confirm visual layout matches specification."
+            ]
+            expected = "HMI displays all required elements correctly as specified in the requirement."
+        elif variation == 1:
+            steps = [
+                "Launch the application in low-resolution display mode.",
+                "Authenticate with a valid user account.",
+                f"Verify that UI elements adapt correctly for the requirement: {req_text}",
+                "Check that all controls remain accessible."
+            ]
+            expected = "HMI adapts to different display conditions while maintaining requirement compliance."
+        else:
+            steps = [
+                "Launch the application.",
+                "Attempt to access HMI without authentication.",
+                f"Verify proper error handling for: {req_text}",
+                "Confirm unauthorized access is prevented."
+            ]
+            expected = "HMI properly restricts access and shows appropriate error messages."
+    
+    elif "cybersecurity" in rtype.lower():
+        if variation == 0:
+            steps = [
+                "Prepare valid test certificates and cryptographic keys.",
+                f"Perform the secure operation described in: {req_text}",
+                "Verify successful authentication and encryption.",
+                "Confirm no plaintext data is transmitted."
+            ]
+            expected = "Operation completes successfully using secure mechanisms as specified."
+        elif variation == 1:
+            steps = [
+                "Prepare expired or weak test certificates.",
+                f"Attempt the operation described in: {req_text}",
+                "Verify that weak credentials are rejected.",
+                "Confirm appropriate security warnings are logged."
+            ]
+            expected = "System rejects weak security credentials and logs security events."
+        else:
+            steps = [
+                "Prepare test environment without proper certificates.",
+                f"Attempt the operation described in: {req_text}",
+                "Verify that the operation fails securely.",
+                "Confirm no fallback to insecure mode occurs."
+            ]
+            expected = "System fails securely when security requirements cannot be met."
+    
+    elif "timing" in rtype.lower() or "performance" in rtype.lower():
+        if variation == 0:
+            steps = [
+                "Prepare system in idle state with no background load.",
+                f"Execute the operation described in: {req_text}",
+                "Measure execution time using high-precision timer.",
+                "Verify timing meets the specified threshold."
+            ]
+            expected = "Operation completes within the specified time constraint under normal conditions."
+        elif variation == 1:
+            steps = [
+                "Prepare system under moderate background load (50% CPU).",
+                f"Execute the operation described in: {req_text}",
+                "Measure execution time under load conditions.",
+                "Verify timing requirement is still met."
+            ]
+            expected = "Operation meets timing requirements even under moderate system load."
+        else:
+            steps = [
+                "Prepare system under maximum specified load.",
+                f"Execute the operation described in: {req_text}",
+                "Measure execution time at system capacity.",
+                "Verify behavior at performance boundary."
+            ]
+            expected = "Operation behavior at maximum load is understood and acceptable."
+    
     else:
-        steps = [
-            "Prepare system in a clean state.",
-            f"Execute behavior described: \"{text[:120]}\".",
-            "Observe outputs, side effects, and logs."
-        ]
-        expected = "Observed behavior matches the requirement; no unintended side effects."
+        # Default functional test template
+        if variation == 0:
+            steps = [
+                "Prepare system in a clean, known initial state.",
+                f"Execute the requirement: {req_text}",
+                "Observe and record all system outputs, logs, and state changes.",
+                "Verify behavior matches expected outcome."
+            ]
+            expected = "System behavior fully matches the requirement specification with no unexpected side effects."
+        elif variation == 1:
+            steps = [
+                "Prepare system with edge-case input conditions.",
+                f"Execute the requirement with boundary values: {req_text}",
+                "Observe system behavior at operational limits.",
+                "Verify graceful handling of edge cases."
+            ]
+            expected = "System handles edge cases and boundary conditions appropriately."
+        else:
+            steps = [
+                "Prepare system in error-prone state (low resources, invalid config).",
+                f"Attempt to execute: {req_text}",
+                "Observe error handling and recovery mechanisms.",
+                "Verify system fails safely and logs errors."
+            ]
+            expected = "System demonstrates robust error handling and fails safely when requirements cannot be met."
+    
+    return steps, expected
 
-    return {"steps": steps, "expected": expected, "priority": pri, "rtypes": rtypes}
 
-async def _llm_steps(req_text: str) -> Dict[str, Any]:
-    prompt = (
-        "You are a test engineer. Produce concise test steps (3-6 bullet points) and an expected result "
-        "for the following requirement. Do not invent external context. Keep it neutral, verifiable, and atomic.\n\n"
-        f"REQUIREMENT:\n{req_text}\n\n"
-        'FORMAT (JSON): {"steps": ["..."], "expected": "..."}\n'
-    )
-    async with httpx.AsyncClient() as client:
-        r = await client.post(
-            "http://ollama:11434/api/generate",
-            json={"model": config.model, "prompt": prompt, "stream": False},
-            timeout=120,
-        )
-        data = r.json().get("response", "").strip()
+async def _llm_generate_test_cases(
+    req_text: str, 
+    req_id: str, 
+    rtype: str, 
+    priority: str,
+    max_tests: int = 1
+) -> List[dict]:
+    """
+    Generate test cases using LLM analysis.
+    Returns list of test case dicts with steps and expected outcomes.
+    """
+    import httpx
+    import json
+    import re
+    
+    prompt = f"""You are a test engineer. Generate {max_tests} comprehensive test case(s) for this requirement.
 
-    # Try JSON parse first
-    steps, expected = None, None
+REQUIREMENT:
+ID: {req_id}
+Type: {rtype}
+Priority: {priority}
+Text: {req_text}
+
+For each test case, provide:
+1. Title: Clear, descriptive test name
+2. Steps: Numbered test steps (be specific and actionable)
+3. Expected: Expected outcome/behavior
+4. Test Data: Any test data needed (optional)
+
+Return ONLY a JSON array of test cases:
+[
+  {{
+    "title": "Test case title",
+    "steps": ["1. Step one", "2. Step two", "3. Step three"],
+    "expected": "Expected outcome",
+    "test_data": "Test data if applicable"
+  }}
+]
+
+Generate {max_tests} test case(s):"""
+
     try:
-        import json as _json
-        start, end = data.find("{"), data.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            obj = _json.loads(data[start:end+1])
+        from app.llm_client import get_llm_client
+        llm = get_llm_client()
+        
+        result = await llm.generate(prompt, stream=False)
+        response_text = result.get("response", "")
+        
+        # Parse JSON from response
+        match = re.search(r'\[.*\]', response_text, re.DOTALL)
+        if match:
+            test_cases = json.loads(match.group(0))
+            if isinstance(test_cases, list) and test_cases:
+                result = []
+                for tc in test_cases[:max_tests]:
+                    title = tc.get("title", f"Test for {req_id}")
+                    steps = tc.get("steps", [])
+                    expected = tc.get("expected", "Requirement is satisfied")
+                    test_data = tc.get("test_data", "")
+                    
+                    # Ensure steps is a list
+                    if isinstance(steps, str):
+                        steps = [s.strip() for s in steps.split("\n") if s.strip()]
+                    
+                    if steps and expected:
+                        result.append({
+                            "title": title,
+                            "steps": steps,
+                            "expected": expected,
+                            "test_data": test_data,
+                            "llm_generated": True
+                        })
+                
+                if result:
+                    print(f"✅ LLM generated {len(result)} test(s) for {req_id}")
+                    return result
+    except Exception as e:
+        print(f"⚠️  LLM test generation failed for {req_id}: {e}")
+    
+    # Fallback to template - generate variations to match max_tests
+    print(f"📋 Using template fallback for {req_id}, generating {max_tests} variation(s)")
+    fallback_tests = []
+    for variation_idx in range(max_tests):
+        steps, expected = _template_steps_for_requirement(req_text, rtype, variation=variation_idx)
+        variation_labels = ["Normal Operation", "Boundary Condition", "Error Handling"]
+        variation_label = variation_labels[variation_idx % len(variation_labels)]
+        
+        fallback_tests.append({
+            "title": f"Test {req_id}: {variation_label}",
+            "steps": steps,
+            "expected": expected,
+            "test_data": "",
+            "llm_generated": False
+        })
+    return fallback_tests
 
-            raw_steps = obj.get("steps", [])
-            if isinstance(raw_steps, str):
-                # single string -> split by bullets/newlines
-                raw_steps = [s.strip("-• ").strip() for s in raw_steps.splitlines() if s.strip()]
-            elif not isinstance(raw_steps, list):
-                raw_steps = []
 
-            # ensure list[str]
-            steps = [str(s).strip() for s in raw_steps if str(s).strip()][:6] or None
-
-            raw_expected = obj.get("expected", "")
-            # ensure string (dict/list -> JSON string)
-            if isinstance(raw_expected, (dict, list)):
-                raw_expected = _json.dumps(raw_expected, ensure_ascii=False)
-            expected = str(raw_expected).strip() or None
-    except Exception:
-        pass
-
-    # Fallback: parse from plain text
-    if steps is None:
-        lines = [ln.strip("-• ").strip() for ln in data.splitlines() if ln.strip()]
-        steps = [ln for ln in lines if len(ln) <= 180][:5] or ["Derive step from requirement."]
-
-    if expected is None:
-        expected = "Expected behavior matches requirement without side effects."
-
-    return {"steps": steps, "expected": expected}
-
-
-# -------- Endpoint: Generate tests --------
-@router.post("", response_model=GenerateResult)
-async def generate_tests(body: GenerateRequest,x_session_id: str | None = Header(default=None),x_conversation_id: str | None = Header(default=None)):
-
-    base = get_conversation_dir(x_session_id, x_conversation_id)
-    reqs_path  = base / "reqs.jsonl"
-    tests_path = base / "tests.jsonl"
-
-    raw = _load_reqs(reqs_path)
-    if not raw:
+@generate_router.post("", response_model=GenerateResult)
+async def generate_tests(
+    body: GenerateRequest,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """
+    Generate test cases from requirements and store in database.
+    """
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    user_id = UUID(user["user_id"])
+    conv_id = UUID(x_conversation_id)
+    
+    # Verify conversation access
+    result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == conv_id,
+            Conversation.user_id == user_id
+        )
+    )
+    conversation = result.scalar_one_or_none()
+    if not conversation:
+        # Create the conversation if it doesn't exist
+        conversation = Conversation(id=conv_id, user_id=user_id, title="New Conversation", ready=False)
+        db.add(conversation)
+        await db.flush()
+        await db.refresh(conversation)
+    
+    # Load requirements
+    result = await db.execute(
+        select(Requirement).where(Requirement.conversation_id == conv_id)
+    )
+    requirements = result.scalars().all()
+    
+    if not requirements:
         return GenerateResult(
-            total_requirements=0, total_tests=0, coverage_req_to_test=0.0,
-            tests_path=str(tests_path), traceability={}
+            total_requirements=0,
+            total_tests=0,
+            coverage_req_to_test=0.0,
+            traceability={}
         )
-
-    # --- DEDUPE: prefer REQ id, fallback to text hash ---
-    uniq: Dict[str, Dict[str, Any]] = {}
-    for r in raw:
-        key = (r.get("id") or f"REQ-{_hash_to_num(r.get('text','')):06d}")
-        if key not in uniq:   # keep first occurrence
-            uniq[key] = r
-
-    reqs = list(uniq.values())              # unique REQs only
-    unique_count = len(reqs)
-
-    tests: List[TestCase] = []
-    trace: Dict[str, List[str]] = {}
-
-    # 1 test per unique REQ
-    for req in reqs:
-        req_id = req.get("id") or f"REQ-{_hash_to_num(req.get('text','')):06d}"
-        tid    = _test_id_for(req_id, 1)
-
-        base = _template_for(req)
-        steps = base["steps"]
-        expected = base["expected"]
-
-        # Optional LLM enrichment (robust)
-        # LLM override (optional)
+    
+    # SOLUTION B: Delete existing auto-generated tests to prevent ID collisions
+    # Preserve manual tests (is_manual=True)
+    print(f"🧹 Cleaning up existing auto-generated tests...")
+    delete_result = await db.execute(
+        select(DBTestCase).where(
+            DBTestCase.conversation_id == conv_id,
+            DBTestCase.is_manual == False  # Only delete auto-generated tests
+        )
+    )
+    existing_auto_tests = delete_result.scalars().all()
+    
+    for test in existing_auto_tests:
+        await db.delete(test)
+    
+    if existing_auto_tests:
+        print(f"📝 Deleted {len(existing_auto_tests)} auto-generated tests (manual tests preserved)")
+    
+    await db.flush()  # Commit deletions before inserting new tests
+    
+    # Generate test cases
+    traceability = {}
+    tests_created = 0
+    
+    print(f"🧪 Generating tests for {len(requirements)} requirements (use_llm={body.use_llm})...")
+    
+    for req in requirements:
+        # Use LLM or template generation
         if body.use_llm:
-            try:
-                enriched = await _llm_steps(req.get("text",""))
-                es = enriched.get("steps")
-                ee = enriched.get("expected")
-
-                # --- Force correct types for safety ---
-                if isinstance(es, str):
-                    es = [s.strip("-• ").strip() for s in es.splitlines() if s.strip()]
-                if not isinstance(es, list):
-                    es = []
-                steps = [str(s).strip() for s in es if str(s).strip()] or steps
-
-                if isinstance(ee, (dict, list)):
-                    import json as _json
-                    ee = _json.dumps(ee, ensure_ascii=False)
-                if isinstance(ee, (int, float)):
-                    ee = str(ee)
-                if isinstance(ee, str) and ee.strip():
-                    expected = ee.strip()
-            except Exception:
-                pass
-
-
-        tc = TestCase(
-            id=tid, req_id=req_id, title=f"Verify: {req_id}",
-            priority=base["priority"], rtypes=base["rtypes"],
-            steps=steps, expected=expected
-        )
-        tests.append(tc)
-        trace[req_id] = [tid]   # exactly one test id per REQ
-
-    # Write tests.jsonl (overwrite)
-    with tests_path.open("w", encoding="utf-8") as f:
-        for t in tests:
-            f.write(t.model_dump_json() + "\n")
-
-    coverage = round((len(tests) / max(unique_count, 1)) * 100.0, 2)
-
+            test_cases = await _llm_generate_test_cases(
+                req_text=req.text,
+                req_id=req.req_id,
+                rtype=req.rtype_primary,
+                priority=req.priority,
+                max_tests=body.max_per_req
+            )
+        else:
+            # Template-based generation - create unique variations for each test
+            test_cases = []
+            for variation_idx in range(body.max_per_req):
+                steps, expected = _template_steps_for_requirement(
+                    req.text, 
+                    req.rtype_primary,
+                    variation=variation_idx
+                )
+                
+                # Generate unique title based on variation
+                variation_labels = [
+                    "Normal Operation",
+                    "Boundary Condition",
+                    "Error Handling"
+                ]
+                variation_label = variation_labels[variation_idx % len(variation_labels)]
+                
+                test_cases.append({
+                    "title": f"Test {req.req_id}: {variation_label}",
+                    "steps": steps,
+                    "expected": expected,
+                    "test_data": "",
+                    "llm_generated": False
+                })
+        
+        # Store generated test cases
+        for i, tc in enumerate(test_cases[:body.max_per_req]):
+            test_id = _test_id_for(req.req_id, i + 1)
+            
+            # Store in database
+            test_case = DBTestCase(
+                conversation_id=conv_id,
+                requirement_id=req.id,
+                test_id=test_id,
+                title=tc["title"],
+                priority=req.priority,
+                rtypes=req.rtypes,
+                steps=tc["steps"],
+                expected=tc["expected"],
+                meta={"llm_generated": tc.get("llm_generated", False)}
+            )
+            db.add(test_case)
+            tests_created += 1
+            
+            # Track traceability
+            if req.req_id not in traceability:
+                traceability[req.req_id] = []
+            traceability[req.req_id].append(test_id)
+    
+    await db.commit()
+    
+    coverage = round((tests_created / len(requirements)) * 100.0, 2)
+    
     return GenerateResult(
-        total_requirements=unique_count,
-        total_tests=len(tests),
+        total_requirements=len(requirements),
+        total_tests=tests_created,
         coverage_req_to_test=coverage,
-        tests_path=str(tests_path),
-        traceability=trace
+        traceability=traceability
     )
 
-
-# ---------------- EXPORTS ----------------
-
-def _load_tests(path: Path) -> List[Dict[str, Any]]:
-    return [json.loads(line) for line in path.open(encoding="utf-8")] if path.exists() else []
-
-def _stream_csv(rows: List[Dict[str, Any]], fieldnames: List[str]) -> StreamingResponse:
-    buf = io.StringIO()
-    w = csv.DictWriter(buf, fieldnames=fieldnames)
-    w.writeheader()
-    for r in rows:
-        w.writerow({k: r.get(k, "") for k in fieldnames})
-    buf.seek(0)
-    return StreamingResponse(buf, media_type="text/csv")
-
-# CSV: /export/tests.csv
-@router.get("/export/tests.csv")
-def export_tests_csv(x_session_id: str | None = Header(default=None),
-                     x_conversation_id: str | None = Header(default=None)):
-    base = get_conversation_dir(x_session_id, x_conversation_id)
-    tests = _load_tests(base / "tests.jsonl")
-
-    # flatten steps into numbered columns for simplicity
-    rows = []
-    for t in tests:
-        row = {
-            "test_id": t.get("id"),
-            "req_id": t.get("req_id"),
-            "title": t.get("title"),
-            "priority": t.get("priority", "unspecified"),
-            "rtypes": ";".join(t.get("rtypes", [])),
-            "expected": t.get("expected",""),
-        }
-        steps = t.get("steps", [])
-        for i, s in enumerate(steps[:6], start=1):
-            row[f"step_{i}"] = s
-        rows.append(row)
-
-    fields = ["test_id","req_id","title","priority","rtypes","expected",
-              "step_1","step_2","step_3","step_4","step_5","step_6"]
-    return _stream_csv(rows, fields)
-
-# CSV: /export/trace.csv (REQ ↔ TEST pairs)
-@router.get("/export/trace.xlsx")
-def export_trace_xlsx(x_session_id: str | None = Header(default=None),
-                      x_conversation_id: str | None = Header(default=None)):
-    base  = get_conversation_dir(x_session_id, x_conversation_id)
-    tests = _load_tests(base / "tests.jsonl")
-
-    wb = Workbook()
-    ws1 = wb.active
-    ws1.title = "Tests"
-    ws1.append(["test_id","req_id","title","priority","rtypes","expected","steps"])
-    for t in tests:
-        ws1.append([
-            t.get("id"),
-            t.get("req_id"),
-            t.get("title"),
-            t.get("priority", "unspecified"),
-            ";".join(t.get("rtypes", [])),
-            t.get("expected", ""),
-            " | ".join(t.get("steps", [])),
+@generate_router.get("/export/tests.csv")
+async def export_tests_csv(
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Export test cases as CSV."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    
+    # Load test cases with their linked requirements to get the actual req_id
+    result = await db.execute(
+        select(DBTestCase, Requirement.req_id)
+        .join(Requirement, DBTestCase.requirement_id == Requirement.id)
+        .where(DBTestCase.conversation_id == conv_id)
+    )
+    rows = result.all()
+    
+    # Generate CSV
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["test_id", "req_id", "title", "priority", "expected", "steps"])
+    
+    for t, req_id in rows:
+        writer.writerow([
+            t.test_id,
+            req_id,  # Use the actual requirement ID (e.g., REQ001) not the UUID
+            t.title,
+            t.priority,
+            t.expected,
+            "; ".join(t.steps)
         ])
-
-    ws2 = wb.create_sheet("Trace")
-    ws2.append(["req_id", "test_id"])
-    for t in tests:
-        ws2.append([t.get("req_id"), t.get("id")])
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-
+    
+    output.seek(0)
     return Response(
-        content=buf.getvalue(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="traceability.xlsx"'},
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=tests.csv"}
     )
+
+
+@generate_router.get("/coverage", response_model=CoverageReport)
+async def get_coverage(
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """
+    Get test coverage report showing which requirements lack tests.
+    SOLUTION C: Observability endpoint to identify coverage gaps.
+    """
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    user_id = UUID(user["user_id"])
+    
+    # Verify conversation access
+    result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == conv_id,
+            Conversation.user_id == user_id
+        )
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    
+    # Get all requirements
+    result = await db.execute(
+        select(Requirement).where(Requirement.conversation_id == conv_id)
+    )
+    all_requirements = result.scalars().all()
+    req_ids = {req.req_id for req in all_requirements}
+    
+    # Get all tests with their requirement IDs
+    result = await db.execute(
+        select(DBTestCase, Requirement.req_id)
+        .join(Requirement, DBTestCase.requirement_id == Requirement.id)
+        .where(DBTestCase.conversation_id == conv_id)
+    )
+    test_rows = result.all()
+    
+    # Track which requirements have tests
+    covered_req_ids = {req_id for _, req_id in test_rows}
+    uncovered_req_ids = sorted(list(req_ids - covered_req_ids))
+    
+    # Count tests by type and status
+    manual_count = sum(1 for test, _ in test_rows if test.is_manual)
+    auto_count = sum(1 for test, _ in test_rows if not test.is_manual)
+    
+    # Breakdown by status
+    status_breakdown = {"pending": 0, "approved": 0, "rejected": 0}
+    for test, _ in test_rows:
+        status_breakdown[test.status] = status_breakdown.get(test.status, 0) + 1
+    
+    # Calculate coverage
+    total_reqs = len(all_requirements)
+    total_tests = len(test_rows)
+    coverage_pct = (len(covered_req_ids) / total_reqs * 100) if total_reqs > 0 else 0.0
+    
+    return CoverageReport(
+        total_requirements=total_reqs,
+        total_tests=total_tests,
+        total_manual_tests=manual_count,
+        total_auto_tests=auto_count,
+        uncovered_req_ids=uncovered_req_ids,
+        coverage_percentage=round(coverage_pct, 2),
+        breakdown_by_status=status_breakdown
+    )
+
+
+# ==================== INTERACTIVE TEST EDITING ENDPOINTS ====================
+
+@router.get("", response_model=List[TestCaseResponse])
+async def list_test_cases(
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+    status: Optional[str] = None,  # Filter by status: pending, approved, rejected
+):
+    """List all test cases for a conversation with optional status filter."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    user_id = UUID(user["user_id"])
+    
+    # Verify conversation access
+    result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == conv_id,
+            Conversation.user_id == user_id
+        )
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    
+    # Build query
+    query = (
+        select(DBTestCase, Requirement.req_id)
+        .join(Requirement, DBTestCase.requirement_id == Requirement.id)
+        .where(DBTestCase.conversation_id == conv_id)
+    )
+    
+    # Apply status filter if provided
+    if status:
+        query = query.where(DBTestCase.status == status)
+    
+    query = query.order_by(DBTestCase.created_at)
+    
+    result = await db.execute(query)
+    rows = result.all()
+    
+    # Convert to response model
+    test_cases = []
+    for test, req_id in rows:
+        test_cases.append(TestCaseResponse(
+            id=str(test.id),
+            test_id=test.test_id,
+            req_id=req_id,
+            title=test.title,
+            priority=test.priority,
+            rtypes=test.rtypes or [],
+            steps=test.steps or [],
+            expected=test.expected,
+            status=test.status,
+            is_manual=test.is_manual,
+            is_edited=test.is_edited,
+            version=test.version,
+            created_at=test.created_at.isoformat(),
+            updated_at=test.updated_at.isoformat() if test.updated_at else test.created_at.isoformat()
+        ))
+    
+    return test_cases
+
+
+@router.get("/{test_uuid}", response_model=TestCaseResponse)
+async def get_test_case(
+    test_uuid: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Get a specific test case by UUID."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    test_id = UUID(test_uuid)
+    
+    result = await db.execute(
+        select(DBTestCase, Requirement.req_id)
+        .join(Requirement, DBTestCase.requirement_id == Requirement.id)
+        .where(
+            DBTestCase.id == test_id,
+            DBTestCase.conversation_id == conv_id
+        )
+    )
+    row = result.first()
+    
+    if not row:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    
+    test, req_id = row
+    
+    return TestCaseResponse(
+        id=str(test.id),
+        test_id=test.test_id,
+        req_id=req_id,
+        title=test.title,
+        priority=test.priority,
+        rtypes=test.rtypes or [],
+        steps=test.steps or [],
+        expected=test.expected,
+        status=test.status,
+        is_manual=test.is_manual,
+        is_edited=test.is_edited,
+        version=test.version,
+        created_at=test.created_at.isoformat(),
+        updated_at=test.updated_at.isoformat() if test.updated_at else test.created_at.isoformat()
+    )
+
+
+@router.put("/{test_uuid}", response_model=TestCaseResponse)
+async def update_test_case(
+    test_uuid: str,
+    update_data: TestCaseUpdate,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Update a test case (marks as edited)."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    test_id = UUID(test_uuid)
+    
+    # Fetch test case
+    result = await db.execute(
+        select(DBTestCase).where(
+            DBTestCase.id == test_id,
+            DBTestCase.conversation_id == conv_id
+        )
+    )
+    test = result.scalar_one_or_none()
+    
+    if not test:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    
+    # Apply updates
+    if update_data.title is not None:
+        test.title = update_data.title
+    if update_data.steps is not None:
+        test.steps = update_data.steps
+    if update_data.expected is not None:
+        test.expected = update_data.expected
+    if update_data.priority is not None:
+        test.priority = update_data.priority
+    
+    # Mark as edited
+    test.is_edited = True
+    
+    await db.commit()
+    await db.refresh(test)
+    
+    # Get req_id for response
+    result = await db.execute(
+        select(Requirement.req_id).where(Requirement.id == test.requirement_id)
+    )
+    req_id = result.scalar_one()
+    
+    return TestCaseResponse(
+        id=str(test.id),
+        test_id=test.test_id,
+        req_id=req_id,
+        title=test.title,
+        priority=test.priority,
+        rtypes=test.rtypes or [],
+        steps=test.steps or [],
+        expected=test.expected,
+        status=test.status,
+        is_manual=test.is_manual,
+        is_edited=test.is_edited,
+        version=test.version,
+        created_at=test.created_at.isoformat(),
+        updated_at=test.updated_at.isoformat() if test.updated_at else test.created_at.isoformat()
+    )
+
+
+@router.post("/{test_uuid}/regenerate", response_model=TestCaseResponse)
+async def regenerate_test_case(
+    test_uuid: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Regenerate a single test case using LLM (increments version)."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    test_id = UUID(test_uuid)
+    
+    # Fetch test case and requirement
+    result = await db.execute(
+        select(DBTestCase, Requirement)
+        .join(Requirement, DBTestCase.requirement_id == Requirement.id)
+        .where(
+            DBTestCase.id == test_id,
+            DBTestCase.conversation_id == conv_id
+        )
+    )
+    row = result.first()
+    
+    if not row:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    
+    test, req = row
+    
+    # Generate new test case using LLM
+    try:
+        new_tests = await _llm_generate_test_cases(
+            req_text=req.text,
+            req_id=req.req_id,
+            rtype=req.rtype_primary,
+            priority=req.priority,
+            max_tests=1
+        )
+        
+        if new_tests:
+            new_test = new_tests[0]
+            test.title = new_test["title"]
+            test.steps = new_test["steps"]
+            test.expected = new_test["expected"]
+            test.version += 1
+            test.is_edited = False  # Reset edited flag since it's regenerated
+            test.status = "pending"  # Reset to pending for review
+        else:
+            raise HTTPException(status_code=500, detail="LLM generation failed")
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Regeneration failed: {str(e)}")
+    
+    await db.commit()
+    await db.refresh(test)
+    
+    return TestCaseResponse(
+        id=str(test.id),
+        test_id=test.test_id,
+        req_id=req.req_id,
+        title=test.title,
+        priority=test.priority,
+        rtypes=test.rtypes or [],
+        steps=test.steps or [],
+        expected=test.expected,
+        status=test.status,
+        is_manual=test.is_manual,
+        is_edited=test.is_edited,
+        version=test.version,
+        created_at=test.created_at.isoformat(),
+        updated_at=test.updated_at.isoformat() if test.updated_at else test.created_at.isoformat()
+    )
+
+
+@router.post("", response_model=TestCaseResponse)
+async def create_manual_test_case(
+    test_data: TestCaseCreate,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Create a manual test case."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    user_id = UUID(user["user_id"])
+    
+    # Verify conversation access
+    result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == conv_id,
+            Conversation.user_id == user_id
+        )
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    
+    # Find the requirement by req_id
+    result = await db.execute(
+        select(Requirement).where(
+            Requirement.conversation_id == conv_id,
+            Requirement.req_id == test_data.req_id
+        )
+    )
+    req = result.scalar_one_or_none()
+    
+    if not req:
+        raise HTTPException(status_code=404, detail=f"Requirement {test_data.req_id} not found")
+    
+    # Count existing tests for this requirement to generate test_id
+    result = await db.execute(
+        select(DBTestCase).where(
+            DBTestCase.requirement_id == req.id
+        )
+    )
+    existing_tests = result.scalars().all()
+    next_idx = len(existing_tests) + 1
+    
+    # Generate test_id
+    test_id_str = _test_id_for(test_data.req_id, next_idx)
+    
+    # Create test case
+    new_test = DBTestCase(
+        conversation_id=conv_id,
+        requirement_id=req.id,
+        test_id=test_id_str,
+        title=test_data.title,
+        steps=test_data.steps,
+        expected=test_data.expected,
+        priority=test_data.priority,
+        rtypes=req.rtypes or [],
+        is_manual=True,
+        status="pending",
+        meta={"created_by": user["user_id"]}
+    )
+    
+    db.add(new_test)
+    await db.commit()
+    await db.refresh(new_test)
+    
+    return TestCaseResponse(
+        id=str(new_test.id),
+        test_id=new_test.test_id,
+        req_id=req.req_id,
+        title=new_test.title,
+        priority=new_test.priority,
+        rtypes=new_test.rtypes or [],
+        steps=new_test.steps or [],
+        expected=new_test.expected,
+        status=new_test.status,
+        is_manual=new_test.is_manual,
+        is_edited=new_test.is_edited,
+        version=new_test.version,
+        created_at=new_test.created_at.isoformat(),
+        updated_at=new_test.updated_at.isoformat() if new_test.updated_at else new_test.created_at.isoformat()
+    )
+
+
+@router.put("/{test_uuid}/approve")
+async def approve_test_case(
+    test_uuid: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Approve a test case."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    test_id = UUID(test_uuid)
+    
+    result = await db.execute(
+        select(DBTestCase).where(
+            DBTestCase.id == test_id,
+            DBTestCase.conversation_id == conv_id
+        )
+    )
+    test = result.scalar_one_or_none()
+    
+    if not test:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    
+    test.status = "approved"
+    test.meta = test.meta or {}
+    test.meta["approved_by"] = user["user_id"]
+    test.meta["approved_at"] = str(db.bind.dialect.server_version_info)  # Timestamp placeholder
+    
+    await db.commit()
+    
+    return {"status": "approved", "test_id": test.test_id}
+
+
+@router.put("/{test_uuid}/reject")
+async def reject_test_case(
+    test_uuid: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Reject a test case."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    test_id = UUID(test_uuid)
+    
+    result = await db.execute(
+        select(DBTestCase).where(
+            DBTestCase.id == test_id,
+            DBTestCase.conversation_id == conv_id
+        )
+    )
+    test = result.scalar_one_or_none()
+    
+    if not test:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    
+    test.status = "rejected"
+    test.meta = test.meta or {}
+    test.meta["rejected_by"] = user["user_id"]
+    
+    await db.commit()
+    
+    return {"status": "rejected", "test_id": test.test_id}
+
+
+@router.delete("/{test_uuid}")
+async def delete_test_case(
+    test_uuid: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    x_conversation_id: Optional[str] = Header(None),
+):
+    """Delete a test case."""
+    if not x_conversation_id:
+        raise HTTPException(status_code=400, detail="x-conversation-id header required")
+    
+    conv_id = UUID(x_conversation_id)
+    test_id = UUID(test_uuid)
+    
+    result = await db.execute(
+        select(DBTestCase).where(
+            DBTestCase.id == test_id,
+            DBTestCase.conversation_id == conv_id
+        )
+    )
+    test = result.scalar_one_or_none()
+    
+    if not test:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    
+    await db.delete(test)
+    await db.commit()
+    
+    return {"message": "Test case deleted", "test_id": test.test_id}

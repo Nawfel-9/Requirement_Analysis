@@ -1,15 +1,16 @@
 patterns:
   # High-precision known schemes (edit per customer/project)
+  # Note: Patterns use search() so ^ anchors are removed to find IDs anywhere in text
   - name: "classic_req"
-    regex: "^[ \\t]*(REQ[-_ ]?\\d+)\\b"
+    regex: "\\b(REQ[-_ ]?\\d+)\\b"
   - name: "sys_req"
-    regex: "^[ \\t]*(SYS[-_ ]?REQ[-_ ]?\\d+)\\b"
+    regex: "\\b(SYS[-_ ]?REQ[-_ ]?\\d+)\\b"
   - name: "fsr"
-    regex: "^[ \\t]*(FSR[-_ ]?\\d+(?:\\.\\d+)*)\\b"
+    regex: "\\b(FSR[-_ ]?\\d+(?:\\.\\d+)*)\\b"
   - name: "hmi"
-    regex: "^[ \\t]*(HMI[-_ ]?\\d+)\\b"
+    regex: "\\b(HMI[-_ ]?\\d+)\\b"
   - name: "generic_tag"
-    regex: "^[ \\t]*([A-Z]{2,6}[-_][A-Z0-9]{1,8})\\b"
+    regex: "\\b([A-Z]{2,6}[-_][A-Z0-9]{1,8})\\b"
 
 # Generic fallback controlled here for convenience
 generic:

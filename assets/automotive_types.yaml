@@ -1,0 +1,89 @@
+functional_safety:
+  weight: 3
+  keywords:
+    - asil
+    - safety goal
+    - hara
+    - ftti
+    - spfm
+    - lfm
+    - iso 26262
+cybersecurity:
+  weight: 3
+  keywords:
+    - tara
+    - threat
+    - secure boot
+    - encryption
+    - key management
+    - hsm
+    - iso/sae 21434
+timing_realtime:
+  weight: 2
+  keywords:
+    - deadline
+    - jitter
+    - latency
+    - cycle time
+    - p95
+    - real-time
+diagnostics_obd_uds:
+  weight: 2
+  keywords:
+    - uds
+    - obd
+    - dtc
+    - pid
+    - iso 14229
+    - iso 15765
+interfaces_ecu_networking:
+  weight: 2
+  keywords:
+    - can
+    - lin
+    - flexray
+    - doip
+    - some/ip
+interface_hmi:
+  weight: 1
+  keywords:
+    - hmi
+    - cluster
+    - tell-tale
+    - display
+    - button
+performance:
+  weight: 1
+  keywords:
+    - throughput
+    - performance
+    - response time
+reliability_availability:
+  weight: 1
+  keywords:
+    - mtbf
+    - availability
+    - uptime
+environmental_emc:
+  weight: 1
+  keywords:
+    - emc
+    - temperature
+    - vibration
+compliance_regulatory:
+  weight: 2
+  keywords:
+    - unece r155
+    - unece r156
+    - homologation
+testing_validation:
+  weight: 1
+  keywords:
+    - traceability
+    - test case
+    - coverage
+security_privacy:
+  weight: 1
+  keywords:
+    - gdpr
+    - privacy

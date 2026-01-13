@@ -1,81 +1,172 @@
-# Local-First Requirements Engineering Platform
+# Requirements Engineering Platform
 
-**Goal:**  
-Build a **local-first AI platform** that can:
-# Local-First Requirements Engineering Platform
+A local-first AI platform that ingests requirements specification documents, indexes them using vector embeddings, enables semantic Q&A, and generates test cases with traceability.
 
-Progress log for a plug-and-play AI assistant that ingests specs, indexes requirements, and answers questions locally.
+## Features
 
----
+- **Document Ingestion**: Upload PDF/DOCX files to extract requirements
+- **Semantic Search**: RAG-based Q&A using pgvector similarity search
+- **Test Case Generation**: Automated test case creation from requirements
+- **Interactive Review**: Approve/reject workflow for test cases
+- **Traceability**: Full REQ → TEST mapping with export capabilities
 
-## Snapshot (Nov 2025)
-- ✅ Core FastAPI service with ingestion, indexing, and QA endpoints.
-- ✅ Local Ollama stack wired through Docker Compose (models configurable via `.env`).
-- ✅ MLflow server + DVC metadata logging added for reproducible experiments.
-- 🚧 Makerkit UI scaffolded (Next.js monorepo) but not yet integrated with the API.
+## Architecture
 
----
+```
+┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│   Next.js UI    │────▶│  FastAPI API    │────▶│    Supabase     │
+│   (MakerKit)    │     │                 │     │  (PostgreSQL)   │
+└─────────────────┘     └────────┬────────┘     └─────────────────┘
+                                 │
+                                 ▼
+                        ┌─────────────────┐
+                        │   Mistral AI    │
+                        │  (Embeddings &  │
+                        │   Generation)   │
+                        └─────────────────┘
+```
 
-## Milestone Timeline
+## Tech Stack
 
-**Phase 0 – Scaffolding**
-- Repository layout locked (`api/`, `assets/`, `makerkit-ui/`).
-- Docker Compose spins up API, Ollama, and MLflow with shared volumes.
-- `.env.example` now documents every required knob for zero-guess bootstrapping.
+- **Backend**: FastAPI, SQLAlchemy, asyncpg
+- **Database**: Supabase PostgreSQL with pgvector
+- **LLM**: Mistral AI (embeddings + generation)
+- **Frontend**: Next.js 14 (App Router), MakerKit, TailwindCSS
+- **Auth**: Supabase Auth with JWT
 
-**Phase 1 – Agent A (Ingestion)**
-- `/ingest` accepts PDF/DOCX uploads, extracts paragraphs via `pypdf`/`python-docx`.
-- Requirement IDs detected through `assets/id_patterns.yaml` plus modal heuristics.
-- Requirements are classified (lexicon-driven) and appended to session-scoped `reqs.jsonl`.
-- New `session.py` guarantees isolated storage per session/conversation.
+## Quick Start
 
-**Phase 2 – Automation Hooks (sunset)**
-- Earlier n8n-based experiments were removed; future automation will rely on lightweight scripts instead.
-- DVC pointers (`reqs.jsonl.dvc`, `tests.jsonl.dvc`) keep large artifacts out of Git.
+### Prerequisites
 
-**Phase 3 – Agent B (RAG QA)**
-- `/index` builds FAISS embeddings using the configured Ollama embed model.
-- `/qa` performs semantic retrieval and optional LLM answer generation.
-- Async HTTP client reuse fixed the “client closed” regression under load.
+- Python 3.11+
+- Node.js 18+ and pnpm
+- Supabase account (cloud)
+- Mistral AI API key
 
-**Phase 3.5 – MLOps Telemetry**
-- `api/app/mlops.py` logs each ingestion run to MLflow, attaching DVC hashes for traceability.
-- `api/requirements.txt` includes `mlflow==2.14.0`; compose file exposes the UI at `:5000`.
+### Backend Setup
 
----
+```bash
+# Create and activate environment
+cd api
+python -m venv venv
+source venv/bin/activate  # or `venv\Scripts\activate` on Windows
 
-## Component Status
+# Install dependencies
+pip install -r requirements.txt
 
-| Component      | Status | Notes |
-|----------------|--------|-------|
-| FastAPI API    | ✅ Stable | Endpoints: `/ingest`, `/index`, `/qa`, `/tests` (WIP) |
-| Assets store   | ✅ Stable | Mounted into containers; sessions tracked under `/data/sessions` |
-| DVC tracking   | ✅ Stable | JSONL datasets referenced via `.dvc` files; raw data ignored |
-| MLflow server  | ✅ Stable | Optional via compose; ingestion runs auto-logged |
-| Makerkit UI    | 🚧 Planned | Next.js repo checked in, awaiting API wiring |
+# Configure environment
+cp ../.env.example ../.env
+# Edit .env with your credentials
 
----
+# Run API
+uvicorn app.main:app --reload --port 8000
+```
 
-## Upcoming Focus
-1. **Phase 4:** Return citations + confidence in the QA responses.
-2. **Phase 5:** Agent C for test generation / traceability matrix (leveraging MLflow runs).
-3. **Phase 6:** Connect Makerkit UI to the API and Supabase auth for a hosted experience.
+### Frontend Setup
 
----
+```bash
+cd makerkit-ui
 
-## Quick Links
-- `.env.example` → copy to `.env` for local runs (controls MLflow/DVC toggles).
-- `docker-compose.yml` → single command to boot API + Ollama + MLflow.
-- `assets/` → live data volume; `.dvc` files capture hashes for reproducibility.
-- `makerkit-ui/` → future Next.js front-end (plug-and-play but currently dormant).
+# Install dependencies
+pnpm install
 
----
+# Configure environment
+cp apps/web/.env.example apps/web/.env.local
+# Edit .env.local with your Supabase credentials
 
-**Owner:** EL KHAMKHOUMI Naoufal  
-**Current tag:** v0.1 (Agents A & B ship)  
-**Next target:** v0.2 (Citations + telemetry polish)
-**Author:** EL KHAMKHOUMI Naoufal
+# Run development server
+pnpm dev
+```
 
-**Version:** v0.1 (MVP – Agents A & B working)
+### Database Setup
 
-**License:** Private / Internal Project
+1. Create a Supabase project at [supabase.com](https://supabase.com)
+2. Enable the `vector` extension in SQL Editor:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS vector;
+   ```
+3. Run migrations from `api/migrations/` in order
+
+## Environment Variables
+
+### Backend (.env)
+
+```bash
+# Mistral AI
+MISTRAL_API_KEY=your_api_key
+MISTRAL_MODEL=mistral-small-latest
+
+# Supabase
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_JWT_SECRET=your_jwt_secret
+SUPABASE_DB_HOST=db.your-project.supabase.co
+SUPABASE_DB_PORT=5432
+SUPABASE_DB_NAME=postgres
+SUPABASE_DB_USER=postgres
+SUPABASE_DB_PASSWORD=your_password
+
+# Optional
+ENABLE_MLFLOW=false
+CORS_ORIGINS=http://localhost:3000
+```
+
+### Frontend (apps/web/.env.local)
+
+```bash
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+```
+
+## Project Structure
+
+```
+.
+├── api/                    # FastAPI backend
+│   ├── app/
+│   │   ├── routers/       # API endpoints
+│   │   ├── parsers/       # Document parsing
+│   │   ├── models.py      # SQLAlchemy ORM
+│   │   └── main.py        # App entrypoint
+│   ├── migrations/        # SQL migrations
+│   └── tests/             # Integration tests
+├── assets/                 # Configuration files
+│   ├── automotive_types.yaml
+│   └── id_patterns.yaml
+├── makerkit-ui/           # Next.js frontend
+│   ├── apps/web/          # Main web application
+│   └── packages/          # Shared packages
+└── docker-compose.yml     # Docker services
+```
+
+## API Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/ingest` | POST | Upload and process documents |
+| `/index` | POST | Build/rebuild embeddings |
+| `/qa` | POST | Ask questions (SSE streaming) |
+| `/tests` | GET/POST/PUT/DELETE | Test case management |
+| `/generate-tests` | POST | Generate test cases |
+| `/conversations` | GET/POST/DELETE | Conversation management |
+
+## Running Tests
+
+```bash
+cd api
+pytest tests/ -v
+```
+
+## Docker Deployment
+
+```bash
+docker-compose up -d
+```
+
+## License
+
+Private / Internal Project
+
+## Author
+
+EL KHAMKHOUMI Naoufal

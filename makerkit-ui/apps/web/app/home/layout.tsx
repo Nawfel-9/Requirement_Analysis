@@ -13,12 +13,27 @@ import { SidebarProvider } from '@kit/ui/shadcn-sidebar';
 import { AppLogo } from '~/components/app-logo';
 import { navigationConfig } from '~/config/navigation.config';
 import { withI18n } from '~/lib/i18n/with-i18n';
-import { requireUserInServerComponent } from '~/lib/server/require-user-in-server-component';
+import { getSupabaseServerClient } from '@kit/supabase/server-client';
 
 // home imports
 import { HomeMenuNavigation } from './_components/home-menu-navigation';
 import { HomeMobileNavigation } from './_components/home-mobile-navigation';
 import { HomeSidebar } from './_components/home-sidebar';
+
+async function getUserSafely() {
+  try {
+    const client = getSupabaseServerClient();
+    const { data, error } = await client.auth.getUser();
+    if (error) {
+      console.error('Auth error in layout:', error);
+      return null;
+    }
+    return data.user;
+  } catch (err) {
+    console.error('Failed to get user:', err);
+    return null;
+  }
+}
 
 function HomeLayout({ children }: React.PropsWithChildren) {
   const style = use(getLayoutStyle());
@@ -34,11 +49,11 @@ export default withI18n(HomeLayout);
 
 function SidebarLayout({ children }: React.PropsWithChildren) {
   const sidebarMinimized = navigationConfig.sidebarCollapsed;
-  const [user] = use(Promise.all([requireUserInServerComponent()]));
+  const user = use(getUserSafely());
 
   return (
     <SidebarProvider defaultOpen={sidebarMinimized}>
-      <Page style={'sidebar'}>
+      <Page style={'sidebar'} className="bg-gray-900 min-h-screen">
         <PageNavigation>
           <HomeSidebar user={user} />
         </PageNavigation>
@@ -47,7 +62,9 @@ function SidebarLayout({ children }: React.PropsWithChildren) {
           <MobileNavigation />
         </PageMobileNavigation>
 
-        {children}
+        <div style={{ minHeight: '100vh', backgroundColor: '#111827' }}>
+          {children}
+        </div>
       </Page>
     </SidebarProvider>
   );
@@ -55,7 +72,7 @@ function SidebarLayout({ children }: React.PropsWithChildren) {
 
 function HeaderLayout({ children }: React.PropsWithChildren) {
   return (
-    <Page style={'header'}>
+    <Page style={'header'} className="bg-gray-900 min-h-screen">
       <PageNavigation>
         <HomeMenuNavigation />
       </PageNavigation>
@@ -64,7 +81,9 @@ function HeaderLayout({ children }: React.PropsWithChildren) {
         <MobileNavigation />
       </PageMobileNavigation>
 
-      {children}
+      <div style={{ minHeight: '100vh', backgroundColor: '#111827' }}>
+        {children}
+      </div>
     </Page>
   );
 }

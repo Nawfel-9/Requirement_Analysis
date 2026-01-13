@@ -7,35 +7,22 @@ services:
     env_file:
       - .env
     environment:
-      - STORAGE_DIR=/data                 # inside container
+      - MISTRAL_API_KEY=your-mistral-api-key-here
+      - STORAGE_DIR=/data # inside container
     volumes:
-      - ./assets:/data                   # host ./assets → container /data
+      - ./assets:/data # host ./assets → container /data
     ports:
       - "8000:8000"
-    depends_on:
-      - ollama
     # NVIDIA GPU (desktop-friendly). If you don't have GPU, comment this line:
     deploy:
       resources:
         reservations:
           devices:
-            - capabilities: ["gpu"]
+            - capabilities: [ "gpu" ]
     # Alternative GPU flag for recent Docker Compose + NVIDIA toolkit:
     # gpus: all
 
-  ollama:
-    image: ollama/ollama:latest
-    restart: unless-stopped
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama:/root/.ollama
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: ["gpu"]
-    # gpus: all
+
 
   mlflow:
     image: python:3.11-slim
@@ -44,7 +31,3 @@ services:
       - "5000:5000"
     volumes:
       - ./mlruns:/mlruns
-
-
-volumes:
-  ollama:

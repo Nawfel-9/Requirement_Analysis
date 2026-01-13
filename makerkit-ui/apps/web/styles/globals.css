@@ -29,8 +29,15 @@
 @variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html {
+    background-color: #111827 !important;
+    min-height: 100%;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-gray-900 text-foreground;
+    background-color: #111827 !important;
+    min-height: 100vh;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 

@@ -1,34 +1,87 @@
-# ---- Python / FastAPI ----
+# =====================
+# Python
+# =====================
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+.Python
 .venv/
-.env*
-!.env.example
-# ---- UI (future) ----
-node_modules/
+venv/
+ENV/
+env/
+.eggs/
+*.egg-info/
+*.egg
+dist/
+build/
 
-# ---- Docker / Misc ----
-*.log
+# =====================
+# Environment & Secrets
+# =====================
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# =====================
+# Testing & Coverage
+# =====================
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.tox/
+.nox/
+coverage.xml
+*.cover
+
+# =====================
+# IDE & Editors
+# =====================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
 .DS_Store
 
-# ---- MLflow local data ----
-mlruns/
+# =====================
+# Node.js / Frontend
+# =====================
+node_modules/
+.next/
+.turbo/
+.vercel/
+*.tsbuildinfo
 
-# ---- Runtime data (mounted / ephemeral) ----
+# =====================
+# Docker & Containers
+# =====================
+*.log
+
+# =====================
+# MLflow & DVC (not used)
+# =====================
+mlruns/
+.dvc/
+.dvcignore
+*.dvc
+
+# =====================
+# Runtime & Temp Data
+# =====================
 assets/indexes/
 assets/inbox/
 assets/tmp/
 assets/processed/
-
-# ---- DVC internals (keep tracked pointers, ignore internals) ----
-.dvc/
-.dvcignore
-
-# ---- DVC-tracked real data (Git should NOT track these raw files/dirs) ----
-assets/automotive_types.yaml
+assets/sessions/
 assets/reqs.jsonl
 assets/tests.jsonl
-assets/indexes/
-assets/sessions/
+ingest_temp/
 
-# IMPORTANT: do NOT ignore *.dvc files (they must stay in Git)
+# =====================
+# Supabase Local
+# =====================
+makerkit-ui/apps/web/supabase/.branches/
+makerkit-ui/apps/web/supabase/.temp/

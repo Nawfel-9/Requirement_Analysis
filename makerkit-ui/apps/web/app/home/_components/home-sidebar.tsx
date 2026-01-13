@@ -15,7 +15,7 @@ import { Tables } from '~/lib/database.types';
 
 export function HomeSidebar(props: {
   account?: Tables<'accounts'>;
-  user: JwtPayload;
+  user: JwtPayload | null;
 }) {
   return (
     <Sidebar collapsible={'icon'}>
@@ -32,10 +32,12 @@ export function HomeSidebar(props: {
       </SidebarContent>
 
       <SidebarFooter>
-        <ProfileAccountDropdownContainer
-          user={props.user}
-          account={props.account}
-        />
+        {props.user && (
+          <ProfileAccountDropdownContainer
+            user={props.user}
+            account={props.account}
+          />
+        )}
       </SidebarFooter>
     </Sidebar>
   );
