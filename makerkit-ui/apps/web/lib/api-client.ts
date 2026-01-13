@@ -163,7 +163,7 @@ export class ApiClient {
     /**
      * Generate test cases.
      */
-    async generateTests(conversationId: string, maxPerReq: number = 1, useLlm: boolean = false) {
+    async generateTests(conversationId: string, maxPerReq: number = 1, useLlm: boolean = true) {
         const headers = await this.getHeaders(conversationId);
         headers['Content-Type'] = 'application/json';
 

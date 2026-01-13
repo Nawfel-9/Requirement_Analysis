@@ -358,8 +358,8 @@ export default function HomePage() {
             clearInterval(pollInterval);
             setStatus('Ingestion complete. Generating tests...');
 
-            // 3) Trigger Test Generation
-            await api.generateTests(targetId, 1, false);
+            // 3) Trigger Test Generation (use LLM for quality test steps)
+            await api.generateTests(targetId, 1, true);
 
             // Final Refresh
             const conversations = await api.listConversations();

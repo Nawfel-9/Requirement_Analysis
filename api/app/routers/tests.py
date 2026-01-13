@@ -24,7 +24,7 @@ generate_router = APIRouter(prefix="/generate-tests", tags=["tests"])
 
 class GenerateRequest(BaseModel):
     max_per_req: int = 1
-    use_llm: bool = False  # Simplified for now
+    use_llm: bool = True  # Default to LLM generation for quality test steps
 
 class TestCaseResponse(BaseModel):
     id: str  # UUID
@@ -74,6 +74,79 @@ class CoverageReport(BaseModel):
 
 def _test_id_for(req_id: str, idx: int = 1) -> str:
     return f"TEST-{req_id.replace('REQ-','')}-{idx:02d}"
+
+
+def _get_domain_guidance(rtype: str) -> str:
+    """
+    Return domain-specific test guidance based on requirement type.
+    Helps LLM generate more relevant and specific test steps.
+    """
+    rtype_lower = rtype.lower() if rtype else ""
+    
+    if "functional_safety" in rtype_lower or "safety" in rtype_lower:
+        return """DOMAIN: Functional Safety (ISO 26262)
+- Consider ASIL levels and safety goals
+- Include fault injection and failure mode testing
+- Verify FTTI (Fault Tolerant Time Interval) compliance
+- Test diagnostic coverage (SPFM, LFM metrics)
+- Include safe state transition verification"""
+    
+    elif "cybersecurity" in rtype_lower or "security" in rtype_lower:
+        return """DOMAIN: Cybersecurity (ISO/SAE 21434)
+- Test authentication and authorization mechanisms
+- Verify encryption (TLS, key management, HSM)
+- Include penetration test scenarios
+- Test secure boot and firmware integrity
+- Verify threat mitigations from TARA"""
+    
+    elif "timing" in rtype_lower or "performance" in rtype_lower or "realtime" in rtype_lower:
+        return """DOMAIN: Timing & Performance
+- Measure actual latency with high-precision timers
+- Test under various load conditions (idle, 50%, 100%)
+- Verify jitter and deadline compliance
+- Include stress testing with concurrent operations
+- Record P95/P99 percentile measurements"""
+    
+    elif "diagnostics" in rtype_lower or "uds" in rtype_lower or "obd" in rtype_lower:
+        return """DOMAIN: Diagnostics (ISO 14229 / ISO 15765)
+- Test UDS service requests and responses
+- Verify DTC storage, reading, and clearing
+- Test diagnostic session transitions
+- Include negative response code verification
+- Test DoIP/CAN/LIN protocol compliance"""
+    
+    elif "interface" in rtype_lower or "hmi" in rtype_lower:
+        return """DOMAIN: HMI / User Interface
+- Test visual element rendering and layout
+- Verify user input response times
+- Test accessibility (contrast, readability)
+- Include different display modes/resolutions
+- Verify tell-tale and warning displays"""
+    
+    elif "network" in rtype_lower or "can" in rtype_lower or "lin" in rtype_lower:
+        return """DOMAIN: ECU Networking (CAN/LIN/FlexRay)
+- Test message transmission and reception
+- Verify bus load under various conditions
+- Test gateway routing and filtering
+- Include error frame handling
+- Verify network management (sleep/wake)"""
+    
+    elif "compliance" in rtype_lower or "regulatory" in rtype_lower:
+        return """DOMAIN: Regulatory Compliance
+- Reference specific regulation clauses
+- Include measurement against regulatory limits
+- Test across required operating conditions
+- Document evidence for homologation
+- Verify labeling and documentation requirements"""
+    
+    else:
+        return """DOMAIN: General Functional Testing
+- Verify the specific functionality described
+- Test normal operation conditions
+- Include boundary value analysis
+- Test error handling and recovery
+- Verify state transitions if applicable"""
+
 
 def _template_steps_for_requirement(req_text: str, rtype: str, variation: int = 0) -> tuple:
     """Generate template test steps based on requirement type.
@@ -213,35 +286,51 @@ async def _llm_generate_test_cases(
     Generate test cases using LLM analysis.
     Returns list of test case dicts with steps and expected outcomes.
     """
-    import httpx
     import json
     import re
     
-    prompt = f"""You are a test engineer. Generate {max_tests} comprehensive test case(s) for this requirement.
+    # Build domain-specific guidance based on requirement type
+    domain_guidance = _get_domain_guidance(rtype)
+    
+    prompt = f"""You are an expert automotive software test engineer. Generate {max_tests} detailed, actionable test case(s) for the following requirement.
 
 REQUIREMENT:
-ID: {req_id}
-Type: {rtype}
-Priority: {priority}
-Text: {req_text}
+- ID: {req_id}
+- Type: {rtype}
+- Priority: {priority}
+- Text: {req_text}
 
-For each test case, provide:
-1. Title: Clear, descriptive test name
-2. Steps: Numbered test steps (be specific and actionable)
-3. Expected: Expected outcome/behavior
-4. Test Data: Any test data needed (optional)
+{domain_guidance}
 
-Return ONLY a JSON array of test cases:
+GENERATE TEST CASE(S) WITH:
+1. **Title**: Specific test name describing exactly what is being verified (not generic)
+2. **Steps**: 5-8 specific, actionable test steps that a tester can execute. Each step must be concrete and measurable. Do NOT use generic steps like "verify behavior matches expected outcome".
+3. **Expected**: Specific, measurable pass/fail criteria with concrete values where applicable
+4. **Test Data**: Specific input values, configurations, or test fixtures needed
+
+IMPORTANT RULES:
+- Steps must be specific to THIS requirement, not generic templates
+- Include actual values, thresholds, or conditions from the requirement text
+- Each step should be independently verifiable
+- Expected result must define clear pass/fail criteria
+
+Return ONLY a valid JSON array:
 [
   {{
-    "title": "Test case title",
-    "steps": ["1. Step one", "2. Step two", "3. Step three"],
-    "expected": "Expected outcome",
-    "test_data": "Test data if applicable"
+    "title": "Verify [specific behavior from requirement]",
+    "steps": [
+      "1. [Specific setup action with concrete details]",
+      "2. [Specific action to trigger the requirement]",
+      "3. [Specific measurement or observation]",
+      "4. [Specific verification with expected values]",
+      "5. [Cleanup or reset if needed]"
+    ],
+    "expected": "[Specific measurable outcome with pass/fail criteria]",
+    "test_data": "[Specific test inputs, values, or configurations]"
   }}
 ]
 
-Generate {max_tests} test case(s):"""
+Generate {max_tests} high-quality test case(s):"""
 
     try:
         from app.llm_client import get_llm_client
