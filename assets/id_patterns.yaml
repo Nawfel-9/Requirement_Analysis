@@ -1,19 +1,83 @@
-patterns:
-  # High-precision known schemes (edit per customer/project)
-  # Note: Patterns use search() so ^ anchors are removed to find IDs anywhere in text
-  - name: "classic_req"
-    regex: "\\b(REQ[-_ ]?\\d+)\\b"
-  - name: "sys_req"
-    regex: "\\b(SYS[-_ ]?REQ[-_ ]?\\d+)\\b"
-  - name: "fsr"
-    regex: "\\b(FSR[-_ ]?\\d+(?:\\.\\d+)*)\\b"
-  - name: "hmi"
-    regex: "\\b(HMI[-_ ]?\\d+)\\b"
-  - name: "generic_tag"
-    regex: "\\b([A-Z]{2,6}[-_][A-Z0-9]{1,8})\\b"
+# =====================================================
+# REQUIREMENT ID PATTERNS - Enhanced Configuration
+# =====================================================
+# Priority: Patterns are checked in order. Most specific first.
 
-# Generic fallback controlled here for convenience
+patterns:
+  # ============ AUTOMOTIVE SPECIFIC ============
+  - name: "functional_safety_req"
+    regex: "\\b(FSR[-_ ]?\\d+(?:\\.\\d+)*)\\b"
+    description: "Functional Safety Requirements: FSR-001, FSR-1.2.3"
+    
+  - name: "system_req"
+    regex: "\\b(SYS[-_ ]?REQ[-_ ]?\\d+(?:\\.\\d+)*)\\b"
+    description: "System Requirements: SYS-REQ-001, SYS_REQ_1.2"
+    
+  - name: "hmi_req"
+    regex: "\\b(HMI[-_ ]?\\d+)\\b"
+    description: "HMI Requirements: HMI-001"
+    
+  - name: "diag_req"
+    regex: "\\b(DIAG[-_ ]?\\d+)\\b"
+    description: "Diagnostic Requirements: DIAG-042"
+    
+  - name: "can_req"
+    regex: "\\b(CAN[-_ ]?\\d+)\\b"
+    description: "CAN Requirements: CAN-123"
+    
+  # ============ GENERAL STANDARDS ============
+  - name: "classic_req"
+    regex: "\\b(REQ[-_ ]?\\d+(?:\\.\\d+)*)\\b"
+    description: "Classic requirements: REQ-001, REQ-1.2.3, REQ_042"
+    
+  - name: "spec_requirement"
+    regex: "\\b(SPEC[-_ ]?\\d+(?:\\.\\d+)*)\\b"
+    description: "Specification IDs: SPEC-001, SPEC-1.2"
+    
+  - name: "feature_req"
+    regex: "\\b(FR[-_ ]?\\d+|NFR[-_ ]?\\d+)\\b"
+    description: "Functional/Non-Functional: FR-001, NFR-042"
+    
+  # ============ AGILE / JIRA STYLE ============
+  - name: "user_story"
+    regex: "\\b((?:USER|STORY|US)[-_ ]\\d+)\\b"
+    description: "User Stories: USER-123, STORY-456, US-789"
+    
+  - name: "jira_ticket"
+    regex: "\\b([A-Z]{2,10}[-_]\\d+)\\b"
+    description: "JIRA-style: PROJ-123, TEAM-456 (2-10 letter prefix)"
+    
+  # ============ ISO STANDARDS ============
+  - name: "iso_reference"
+    regex: "\\b(ISO[-_ ]?\\d+(?:[-_ ]\\d+)?(?:\\.\\d+(?:\\.\\d+)*)?)\\b"
+    description: "ISO Standards: ISO-26262, ISO-26262-6.4.5"
+    
+  # ============ SECTION NUMBERS ============
+  - name: "section_id"
+    regex: "\\b(\\d+(?:\\.\\d+){1,4})\\b"
+    description: "Section numbers: 3.1.1, 4.2.3.1 (2-5 levels)"
+    
+  # ============ BRACKETED IDS ============
+  - name: "bracketed_req"
+    regex: "\\[([A-Z]{2,6}[-_ ]?\\d+(?:\\.\\d+)*)\\]"
+    description: "Bracketed: [REQ-001], [SYS-REQ-1.2]"
+
+# =====================================================
+# GENERIC FALLBACK (Last Resort)
+# =====================================================
 generic:
   enabled: true
-  # e.g. "BCM_FSR_12.3", "SR-001", "ID-12-003"
-  regex: "^[ \\t]*([A-Za-z0-9][A-Za-z0-9._/-]{0,38}\\d[A-Za-z0-9._/-]*)\\b"
+  description: "Catches alphanumeric IDs at line start (conservative)"
+  # Matches: BCM_FSR_12, ID-042-A, CTRL_003
+  # Must start with letter/number, contain at least one digit
+  regex: "^[ \\t]*([A-Za-z0-9]+[-_.][A-Za-z0-9_./-]{1,30}\\d+[A-Za-z0-9_./-]*)\\b"
+
+# =====================================================
+# NOTES:
+# =====================================================
+# - Patterns checked in order (top to bottom)
+# - Use \\b for word boundaries (escaped backslash for YAML)
+# - Use (capturing group) for the ID itself
+# - (?:non-capturing) for internal structure
+# - Section IDs require 2+ levels to avoid matching "1" or "42"
+# =====================================================

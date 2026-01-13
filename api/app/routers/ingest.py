@@ -544,25 +544,43 @@ async def _detect_requirements_llm(chunks: List[dict], regex_found_ids: set) -> 
     return results
 
 async def detect_requirements(chunks, use_llm: bool = False):
+    """
+    Smart requirement detection with auto-fallback to LLM discovery.
+    
+    Strategy:
+    1. Try regex patterns from id_patterns.yaml first (fast, free)
+    2. If regex finds 0 requirements, automatically try LLM pattern discovery
+    3. Re-run regex with discovered pattern
+    4. Optionally use LLM extraction for implicit requirements (if use_llm=True)
+    """
     llm_discovered_patterns = []
     
-    if use_llm and chunks:
+    # Step 1: Try configured regex patterns first
+    print(f"🔍 Trying regex patterns from id_patterns.yaml...")
+    reqs = _detect_requirements_regex(chunks, extra_patterns=[])
+    print(f"📊 REGEX found {len(reqs)} requirements")
+    
+    # Step 2: Smart auto-detection - if regex found nothing, try LLM discovery
+    if len(reqs) == 0 and chunks:
+        print(f"⚠️  Regex found 0 requirements. Enabling LLM pattern discovery as fallback...")
         sample_text = "\n\n".join([c["text"] for c in chunks[:15]])
-        print(f"🔍 Running LLM pattern discovery on sample text...")
         pattern_desc, llm_pattern = await _discover_id_pattern_with_llm(sample_text)
+        
         if llm_pattern:
             print(f"✅ LLM discovered pattern: {pattern_desc}")
             llm_discovered_patterns.append(llm_pattern)
+            
+            # Re-run regex with discovered pattern
+            reqs = _detect_requirements_regex(chunks, extra_patterns=llm_discovered_patterns)
+            print(f"📊 REGEX (with LLM pattern) found {len(reqs)} requirements")
     
-    reqs = _detect_requirements_regex(chunks, extra_patterns=llm_discovered_patterns)
+    # Step 3: Optional LLM extraction for implicit requirements
     regex_found_ids = {r["id"] for r in reqs}
-    
-    print(f"📊 REGEX found {len(reqs)} requirements")
     
     if use_llm:
         llm_reqs = await _detect_requirements_llm(chunks, regex_found_ids)
         reqs.extend(llm_reqs)
-        print(f"📊 TOTAL found {len(reqs)} requirements")
+        print(f"📊 TOTAL (with LLM extraction) found {len(reqs)} requirements")
     
     # Deduplication
     seen_ids = set()
@@ -634,7 +652,8 @@ async def run_background_ingestion(file_path: Path, conversation_id: UUID, file_
 
             # 3. Detect Requirements
             print("Running requirement detection...")
-            reqs = await detect_requirements(chunks, use_llm=True)
+            # Smart detection: tries regex first, auto-enables LLM pattern discovery if needed
+            reqs = await detect_requirements(chunks, use_llm=False)
             print(f"✅ Detected {len(reqs)} requirements")
             
             # 4. Save Requirements
