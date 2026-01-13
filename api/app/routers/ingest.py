@@ -51,6 +51,11 @@ SHOULD = re.compile(r"\b(should|recommended)\b", re.IGNORECASE)
 MAY = re.compile(r"\b(may|optional)\b", re.IGNORECASE)
 MODAL = re.compile(r"\b(shall|should|must|may)\b", re.IGNORECASE)
 
+# Module-level cache for lexicon
+_LEXICON_CACHE = None
+# Module-level cache for ID patterns
+_ID_PATTERNS_CACHE = None
+
 def load_type_lexicon(path: Path) -> dict:
     global _LEXICON_CACHE
     if _LEXICON_CACHE is not None:
@@ -92,6 +97,176 @@ def normalize_chunks(chunks: List[dict]) -> List[dict]:
             continue
         normalized.append({"text": clean, "anchor": item["anchor"]})
     return normalized
+
+
+def load_id_patterns() -> List[re.Pattern]:
+    """
+    Load requirement ID patterns from id_patterns.yaml.
+    Returns compiled regex patterns for requirement ID detection.
+    """
+    global _ID_PATTERNS_CACHE
+    if _ID_PATTERNS_CACHE is not None:
+        return _ID_PATTERNS_CACHE
+    
+    patterns = []
+    patterns_file = Path(config.storage_dir) / "id_patterns.yaml"
+    
+    # Fallback to assets directory
+    if not patterns_file.exists():
+        patterns_file = Path(__file__).parent.parent.parent.parent / "assets" / "id_patterns.yaml"
+    
+    try:
+        with open(patterns_file, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        
+        # Load named patterns
+        for pattern_cfg in data.get("patterns", []):
+            regex_str = pattern_cfg.get("regex")
+            if regex_str:
+                try:
+                    patterns.append(re.compile(regex_str, re.IGNORECASE))
+                except re.error as e:
+                    print(f"⚠️ Invalid pattern '{pattern_cfg.get('name')}': {e}")
+        
+        # Load generic fallback pattern if enabled
+        generic = data.get("generic", {})
+        if generic.get("enabled", False) and generic.get("regex"):
+            try:
+                patterns.append(re.compile(generic["regex"], re.IGNORECASE | re.MULTILINE))
+            except re.error as e:
+                print(f"⚠️ Invalid generic pattern: {e}")
+                
+    except FileNotFoundError:
+        print(f"⚠️ id_patterns.yaml not found at {patterns_file}")
+    except Exception as e:
+        print(f"⚠️ Error loading ID patterns: {e}")
+    
+    # Always include standard REQ-XXX pattern as fallback
+    if not patterns:
+        patterns.append(re.compile(r"\b(REQ[-_]?\d+)\b", re.IGNORECASE))
+    
+    _ID_PATTERNS_CACHE = patterns
+    return patterns
+
+
+def _detect_requirements_regex(chunks: List[dict], extra_patterns: List[re.Pattern] = None) -> List[dict]:
+    """
+    Detect requirements from chunks using regex patterns.
+    
+    Strategy:
+    1. Load ID patterns from config + any LLM-discovered patterns
+    2. Scan each chunk for requirement IDs
+    3. Group consecutive chunks under the same requirement ID
+    4. For chunks without IDs, check if they contain modal verbs (shall/must/should/may)
+       and treat them as implicit requirements with auto-generated IDs
+    
+    Args:
+        chunks: List of {"text": str, "anchor": Anchor} dicts
+        extra_patterns: Additional regex patterns (e.g., from LLM discovery)
+    
+    Returns:
+        List of requirement dicts with keys: id, text, anchors, priority, title
+    """
+    patterns = load_id_patterns()
+    if extra_patterns:
+        patterns = patterns + extra_patterns
+    
+    requirements = []
+    current_req = None
+    auto_id_counter = 1
+    seen_ids = set()
+    
+    for chunk in chunks:
+        text = chunk["text"]
+        anchor = chunk["anchor"]
+        
+        # Try to find a requirement ID in this chunk
+        found_id = None
+        for pattern in patterns:
+            match = pattern.search(text)
+            if match:
+                found_id = match.group(1).strip().upper()
+                # Normalize common ID formats
+                found_id = re.sub(r"[\s_]+", "-", found_id)
+                break
+        
+        if found_id:
+            # Save previous requirement if exists
+            if current_req and current_req["text"].strip():
+                requirements.append(current_req)
+            
+            # Handle duplicate IDs by appending suffix
+            original_id = found_id
+            suffix = 1
+            while found_id in seen_ids:
+                found_id = f"{original_id}-{suffix}"
+                suffix += 1
+            seen_ids.add(found_id)
+            
+            # Determine priority from text
+            priority = "unspecified"
+            if SHALL.search(text):
+                priority = "must"
+            elif SHOULD.search(text):
+                priority = "should"
+            elif MAY.search(text):
+                priority = "may"
+            
+            # Start new requirement
+            current_req = {
+                "id": found_id,
+                "title": found_id,
+                "text": text,
+                "anchors": [anchor],
+                "priority": priority,
+            }
+        elif current_req:
+            # Continuation of current requirement - append text
+            current_req["text"] += " " + text
+            if anchor not in current_req["anchors"]:
+                current_req["anchors"].append(anchor)
+            # Update priority if stronger modal found
+            if current_req["priority"] == "unspecified":
+                if SHALL.search(text):
+                    current_req["priority"] = "must"
+                elif SHOULD.search(text):
+                    current_req["priority"] = "should"
+                elif MAY.search(text):
+                    current_req["priority"] = "may"
+        else:
+            # No current requirement and no ID found
+            # Check if this looks like a requirement (contains modal verb)
+            if MODAL.search(text) and len(text) > 30:
+                # Create auto-generated requirement
+                auto_id = f"AUTO-{auto_id_counter:04d}"
+                auto_id_counter += 1
+                
+                priority = "unspecified"
+                if SHALL.search(text):
+                    priority = "must"
+                elif SHOULD.search(text):
+                    priority = "should"
+                elif MAY.search(text):
+                    priority = "may"
+                
+                current_req = {
+                    "id": auto_id,
+                    "title": auto_id,
+                    "text": text,
+                    "anchors": [anchor],
+                    "priority": priority,
+                }
+    
+    # Don't forget the last requirement
+    if current_req and current_req["text"].strip():
+        requirements.append(current_req)
+    
+    # Clean up requirement texts
+    for req in requirements:
+        req["text"] = normalize_chunk_text(req["text"])
+    
+    print(f"📊 Regex detection found {len(requirements)} requirements")
+    return requirements
 
 # -------- Extractors (same as original) --------
 def extract_pdf(file_path: Path):

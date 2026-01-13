@@ -15,7 +15,7 @@ env/
 *.egg
 dist/
 build/
-
+automotive_sample_requirements.pdf
 # =====================
 # Environment & Secrets
 # =====================
