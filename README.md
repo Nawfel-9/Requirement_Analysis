@@ -46,7 +46,7 @@ A local-first AI platform that ingests requirements specification documents, ind
 |----------|-------------|
 | **[README.md](README.md)** (this file) | Setup, configuration, and quick start guide |
 | **[RAG/Backend](docs/rag-backend.md)** | RAG pipeline architecture, database schema, retrieval mechanics |
-| **[Report](https://www.overleaf.com/read/wpymyngrgjqz#c42172)** | Technical report for the Requirements Engineering Platform |
+| **[Report](docs/report.pdf)** | Technical report for the Requirements Engineering Platform |
 ## Quick Start
 
 ### Prerequisites
