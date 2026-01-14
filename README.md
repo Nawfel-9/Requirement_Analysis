@@ -2,7 +2,7 @@
 
 A local-first AI platform that ingests requirements specification documents, indexes them using vector embeddings, enables semantic Q&A, and generates test cases with full traceability.
 
-> 📘 **For detailed technical documentation** on how the RAG backend works (data flow, database schema, retrieval mechanics, and traceability guarantees), see **[docs/rag-backend.md](docs/rag-backend.md)**.
+> **For detailed technical documentation** on how the RAG backend works (data flow, database schema, retrieval mechanics, and traceability guarantees), see **[docs/rag-backend.md](docs/rag-backend.md)**.
 
 ## Features
 
@@ -45,10 +45,8 @@ A local-first AI platform that ingests requirements specification documents, ind
 | Document | Description |
 |----------|-------------|
 | **[README.md](README.md)** (this file) | Setup, configuration, and quick start guide |
-| **[docs/rag-backend.md](docs/rag-backend.md)** | RAG pipeline architecture, database schema, retrieval mechanics |
-| **[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)** | Frontend-backend integration details |
-| **[CLOUD_SUPABASE_SETUP.md](CLOUD_SUPABASE_SETUP.md)** | Supabase cloud deployment guide |
-
+| **[RAG/Backend](docs/rag-backend.md)** | RAG pipeline architecture, database schema, retrieval mechanics |
+| **[Report](https://www.overleaf.com/read/wpymyngrgjqz#c42172)** | Technical report for the Requirements Engineering Platform |
 ## Quick Start
 
 ### Prerequisites
@@ -169,7 +167,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 | `/health` | GET | Health check with DB status |
 | `/config` | GET | Non-sensitive configuration |
 
-> 📘 For detailed explanation of how these endpoints interact with the RAG pipeline, see [docs/rag-backend.md](docs/rag-backend.md).
+> For detailed explanation of how these endpoints interact with the RAG pipeline, see [docs/rag-backend.md](docs/rag-backend.md).
 
 ## Configuration Files
 
@@ -194,11 +192,6 @@ docker-compose up -d
 ## Further Reading
 
 - **[RAG Backend Architecture](docs/rag-backend.md)**: Deep dive into the ingestion pipeline, database schema, vector search mechanics, and traceability guarantees
-- **[Integration Guide](INTEGRATION_GUIDE.md)**: How the frontend communicates with the backend
-
-## License
-
-Private / Internal Project
 
 ## Author
 
