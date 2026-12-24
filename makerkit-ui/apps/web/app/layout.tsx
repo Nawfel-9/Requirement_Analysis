@@ -35,7 +35,7 @@ export default async function RootLayout({
 }
 
 function getClassName(theme?: string) {
-  const dark = theme === 'dark';
+  const dark = theme !== 'light';
   const light = !dark;
 
   const font = [sans.variable, heading.variable].reduce<string[]>(
