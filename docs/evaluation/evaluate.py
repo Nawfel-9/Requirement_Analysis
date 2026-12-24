@@ -10,8 +10,6 @@ The database must be EMPTY: the script erases its content. It needs pgvector.
 """
 
 import asyncio
-import contextlib
-import io
 import json
 import os
 import statistics
@@ -29,10 +27,9 @@ import numpy as np  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
-with contextlib.redirect_stdout(io.StringIO()):
-    from app.routers.ingest import Anchor, _detect_requirements_regex  # noqa: E402
-    from app.routers.qa import VECTOR_SEARCH, _confidence_label, _cosine_to_confidence  # noqa: E402
-    from tests.conftest import MIGRATIONS, SUPABASE_STUB  # noqa: E402
+from app.detection import detect, id_patterns  # noqa: E402
+from app.routers.qa import VECTOR_SEARCH, confidence_label, similarity_to_confidence  # noqa: E402
+from tests.conftest import MIGRATIONS, SUPABASE_STUB  # noqa: E402
 from sample import DOCUMENTS  # noqa: E402
 
 OUT = ROOT / "docs" / "src" / "data" / "results.json"
@@ -41,10 +38,9 @@ OUT = ROOT / "docs" / "src" / "data" / "results.json"
 def detection():
     result = {}
     for name, lines in DOCUMENTS.items():
-        chunks = [{"text": line, "anchor": Anchor(kind="line", value=i)} for i, (line, _) in enumerate(lines)]
-        with contextlib.redirect_stdout(io.StringIO()):
-            found = _detect_requirements_regex(chunks)
-        owner = {a.value: r["id"] for r in found for a in r["anchors"]}
+        chunks = [{"text": line, "anchor": {"kind": "line", "value": i}} for i, (line, _) in enumerate(lines)]
+        found = detect(chunks, id_patterns())
+        owner = {a["value"]: r["id"] for r in found for a in r["anchors"]}
         expected = {i for _, i in lines if i}
         result[name] = {
             "expected": len(expected), "found": len(expected & {r["id"] for r in found}),
@@ -57,8 +53,8 @@ def detection():
 
 def confidence():
     similarity = [round(v, 2) for v in np.arange(0, 1.001, 0.05)]
-    values = [round(_cosine_to_confidence(s), 3) for s in similarity]
-    first = lambda label: next(round(float(s), 3) for s in np.arange(0, 1, 0.001) if _confidence_label(_cosine_to_confidence(s)) == label)
+    values = [round(similarity_to_confidence(s), 3) for s in similarity]
+    first = lambda label: next(round(float(s), 3) for s in np.arange(0, 1, 0.001) if confidence_label(similarity_to_confidence(s)) == label)
     return {"similarity": similarity, "confidence": values, "medium_from": first("medium"), "high_from": first("high")}
 
 

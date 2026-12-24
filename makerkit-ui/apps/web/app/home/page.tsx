@@ -181,7 +181,7 @@ export default function HomePage() {
   function handleNewConversation() {
     if (!userId) return;
     resetUploadState({ keepStatus: true });
-    setStatus('Select a .pdf or .docx file to start a new conversation.');
+    setStatus('Select a PDF, Word, text or Markdown file to start a new conversation.');
     setCreatingNewConv(true);
     if (fileInputRef.current) {
       fileInputRef.current.click();
@@ -291,8 +291,8 @@ export default function HomePage() {
       return;
     }
 
-    if (!/\.pdf$|\.docx$/i.test(f.name)) {
-      setStatus('Please choose a .pdf or .docx file.');
+    if (!/\.(pdf|docx|txt|md)$/i.test(f.name)) {
+      setStatus('Please choose a PDF, Word, text or Markdown file.');
       e.target.value = '';
       setCreatingNewConv(false);
       return;
@@ -325,7 +325,6 @@ export default function HomePage() {
     if (!userId || !convId || !file || !canConfirm) return;
 
     const activeConvId = convId;
-    const fileName = file.name;
     const prevMeta = convs.find(c => c.id === activeConvId) || null;
 
     // Optimistically update status to not ready
@@ -337,63 +336,40 @@ export default function HomePage() {
 
     try {
       // 1) Trigger Async Ingestion
-      const j1 = await api.ingestFile(file, activeConvId);
-      if (!j1) throw new Error('Ingest failed');
+      const { conversation_id: targetId } = await api.ingestFile(file, activeConvId);
+      setConvId(targetId);
 
-      // Get the actual conversation ID from backend response
-      const targetId = j1.conversation_id || activeConvId;
-
-      // Update local state if needed
-      if (activeConvId !== targetId) {
-        setConvId(targetId);
+      // 2) Wait until the backend has read the document
+      setStatus('Ingesting (this may take a minute for large files)...');
+      const deadline = Date.now() + 5 * 60 * 1000;
+      let imported = await api.getConversation(targetId);
+      while (!imported.ready) {
+        if (Date.now() > deadline) throw new Error('The import takes longer than expected. Refresh the page later.');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        imported = await api.getConversation(targetId);
       }
 
-      // 2) Poll for completion
-      setStatus('Ingesting (this may take a minute for large files)...');
+      // 3) Write the tests
+      if (imported.requirement_count) {
+        setStatus('Ingestion complete. Generating tests...');
+        await api.generateTests(targetId);
+      }
 
-      const pollInterval = setInterval(async () => {
-        try {
-          const conv = await api.getConversation(targetId);
-          if (conv && conv.ready) {
-            clearInterval(pollInterval);
-            setStatus('Ingestion complete. Generating tests...');
-
-            // 3) Trigger Test Generation (use LLM for quality test steps)
-            await api.generateTests(targetId, 1, true);
-
-            // Final Refresh
-            const conversations = await api.listConversations();
-            const normalized = conversations.map(normalizeConversationMeta);
-            setConvs(normalized);
-
-            setChatByConv(prev => ({ ...prev, [targetId]: [] }));
-            resetUploadState({ keepStatus: true });
-            setStatus('Ready. You can now chat or view tests.');
-            setConfirming(false);
-          }
-        } catch (e) {
-          console.error('Polling error:', e);
-          // Don't stop polling on transient errors
-        }
-      }, 2000); // Check every 2 seconds
-
-      // Safety timeout: Stop polling after 5 minutes
-      setTimeout(() => {
-        clearInterval(pollInterval);
-        if (confirming) { // If still confirming
-          setConfirming(false);
-          setStatus('Ingestion timed out or is still processing in background. Please refresh later.');
-        }
-      }, 300000);
-
+      setConvs((await api.listConversations()).map(normalizeConversationMeta));
+      setChatByConv(prev => ({ ...prev, [targetId]: [] }));
+      resetUploadState({ keepStatus: true });
+      setStatus(imported.requirement_count
+        ? 'Ready. You can now chat or view tests.'
+        : 'No requirement was found in this document.');
     } catch (e: any) {
-      setStatus(e.message || 'Ingestion failed to start.');
+      setStatus(e.message || 'The import failed.');
       setCanConfirm(true);
-      setConfirming(false);
       // Revert ready status
       if (prevMeta?.ready) {
         setConvs(prev => prev.map(c => c.id === activeConvId ? { ...c, ready: true } : c));
       }
+    } finally {
+      setConfirming(false);
     }
   }
 
@@ -406,7 +382,7 @@ export default function HomePage() {
     setChatInput('');
     const userMessageId = Date.now();
 
-    const historyPayload = [...activeMessages, { role: 'user' as const, content }]
+    const history = activeMessages
       .slice(-12)
       .map(m => ({ role: m.role, content: m.content }));
 
@@ -420,12 +396,7 @@ export default function HomePage() {
       // Initialize empty assistant message
       appendMessage(convId, { id: assistantMsgId, role: 'assistant', content: '', citations: [] });
 
-      const stream = await api.askQuestion(convId, content, {
-        topK: 5,
-        minConfidence: 0.0,
-        useLlm: true,
-        history: historyPayload,
-      });
+      const stream = api.askQuestion(convId, content, history);
 
       let currentAnswer = '';
       let currentCitations: Citation[] = [];
@@ -485,11 +456,7 @@ export default function HomePage() {
     if (!ready || !userId || !convId) { setExportStatus('Please confirm a document.'); return; }
     try {
       setExportStatus('Downloading…');
-      const b = await api.exportTestsCSV(convId);
-      const url = URL.createObjectURL(b);
-      const a = document.createElement('a');
-      a.href = url; a.download = 'tests.csv'; a.click();
-      URL.revokeObjectURL(url);
+      await api.downloadTests(convId);
       setExportStatus('Export completed.');
     } catch (e: any) {
       setExportStatus(e.message || 'Export failed.');
@@ -665,7 +632,7 @@ export default function HomePage() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".pdf,.docx"
+                      accept=".pdf,.docx,.txt,.md"
                       onChange={onFileChange}
                       disabled={!hasSession || confirming || sessionLoading}
                       className="hidden"

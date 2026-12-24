@@ -1,24 +1,10 @@
-# docker-compose.yml
 services:
   api:
-    build:
-      context: ./api
-      dockerfile: Dockerfile
-    env_file:
-      - .env
+    build: ./api
+    env_file: .env
     environment:
-      - STORAGE_DIR=/data # inside container
+      STORAGE_DIR: /data
     volumes:
-      - ./assets:/data # host ./assets → container /data
+      - ./assets:/data:ro   # ID patterns and keywords
     ports:
       - "8000:8000"
-
-  # Optional: docker compose --profile mlflow up
-  mlflow:
-    profiles: [mlflow]
-    image: python:3.11-slim
-    command: bash -lc "pip install mlflow==2.14.0 && mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri /mlruns --default-artifact-root /mlruns"
-    ports:
-      - "5000:5000"
-    volumes:
-      - ./mlruns:/mlruns

@@ -1,13 +1,13 @@
 """Which lines of a document become requirements."""
-from app.routers.ingest import Anchor, _detect_requirements_regex
+from app.detection import classify, detect as detect_lines, id_patterns, priority_of
 
 
-def detect(text):
+def detect(text, taken=()):
     chunks = [
-        {"text": line.strip(), "anchor": Anchor(kind="line", value=i + 1)}
+        {"text": line.strip(), "anchor": {"kind": "line", "value": i + 1}}
         for i, line in enumerate(text.strip().splitlines()) if line.strip()
     ]
-    return {r["id"]: r["text"] for r in _detect_requirements_regex(chunks)}
+    return {r["id"]: r["text"] for r in detect_lines(chunks, id_patterns(), taken)}
 
 
 def test_common_id_formats():
@@ -44,3 +44,16 @@ def test_document_without_ids_gives_one_requirement_per_sentence():
         "AUTO-0001": "The brakes shall act within the defined delay time. This applies on wet roads.",
         "AUTO-0002": "The display shall show the speed at all times.",
     }
+
+
+def test_a_second_document_can_use_the_same_ids():
+    assert list(detect("REQ-001: The horn shall sound.", {"REQ-001"})) == ["REQ-001-1"]
+    assert list(detect("The brakes shall act within the delay.", {"AUTO-0001", "REQ-001"})) == ["AUTO-0002"]
+
+
+def test_priority_and_type():
+    assert [priority_of(text) for text in ("It shall and may", "It should", "It may", "It is")] == [
+        "must", "should", "may", "unspecified"]
+    assert classify("The ASIL of the safety goal shall be D.") == ["functional_safety"]
+    assert classify("The door shall open.") == ["functional"]
+    assert classify("The door is blue.") == ["other"]

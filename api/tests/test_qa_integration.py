@@ -90,6 +90,7 @@ async def test_qa_search_misses_nothing_in_a_large_document(client, headers, tes
     test_db.add_all([Embedding(conversation_id=test_conversation.id, requirement_id=r.id, model_name="m",
                                embedding=rng.normal(size=1024).tolist()) for r in requirements])
     await test_db.commit()
+    await client.post("/index", json={"mode": "append"}, headers=headers)  # the three requirements of the fixture
     # PostgreSQL chooses the index by itself when other conversations are in the table
     await test_db.execute(text("SET enable_sort = off"))
     events = await ask(client, headers, query="anything", use_llm=False, top_k=200, use_reranking=False)

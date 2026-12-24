@@ -16,6 +16,8 @@ Tests can also be written by hand.
 
 Tests can be generated again, for example after a second document is added. The program then replaces only the tests nobody has reviewed, and those that were rejected. **Tests that were approved, edited or written by hand are kept**, and the model is not asked for a test that already exists.
 
+When an approved test is edited, it waits for approval again, because nobody has reviewed the new text. The CSV file gives the status of each test.
+
 Each test belongs to one requirement, and the database refuses a test without one. This gives two useful lists:
 
 - the requirements that **have no test yet**;
@@ -26,10 +28,3 @@ Each test belongs to one requirement, and the database refuses a test without on
 Each user has separate conversations, with their own documents, requirements and tests. The program checks the owner at each request.
 
 This check was missing for test cases. Anyone with an account who knew the identifiers of a test, which are long and random, could read it, change it or delete it. It is now corrected, and an automatic test makes a second user try each of these actions.
-
-## Points to watch
-
-| Behaviour | Consequence |
-|---|---|
-| Editing an approved test leaves it approved | The new text has not been reviewed |
-| The CSV file does not contain the status | Rejected tests are exported like the others |

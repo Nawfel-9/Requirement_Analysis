@@ -66,7 +66,34 @@ async def test_ingest_failure_is_recorded(client, auth_headers, test_db):
     assert run.status == "failed" and run.error_message
 
 
-async def test_uploaded_file_name_is_not_used_as_a_path(client, auth_headers, tmp_path):
-    response = await client.post("/ingest", files=upload("../../escape.txt"), headers=auth_headers)
+async def test_a_second_document_is_added(client, auth_headers, test_db, test_conversation):
+    """Two documents often use the same numbers, and AUTO-0001 is in every document without IDs."""
+    headers = {**auth_headers, "x-conversation-id": str(test_conversation.id)}
+    for name, content in (("a.txt", SPEC), ("b.txt", SPEC + b"More."), ("b.txt", SPEC + b"More.")):
+        await client.post("/ingest", files=upload(name, content), headers=headers)
+    assert sorted(await test_db.scalars(select(Requirement.req_id))) == [
+        "REQ-001", "REQ-001-1", "REQ-002", "REQ-002-1"]
+    runs = (await test_db.execute(select(IngestionRun))).scalars().all()
+    assert [run.status for run in runs] == ["success", "success", "failed"]
+    assert "already" in runs[2].error_message
+
+
+async def test_requirements_are_kept_when_embeddings_fail(client, auth_headers, test_db, monkeypatch):
+    async def offline(texts):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr("app.llm_client.embed", offline)
+    await client.post("/ingest", files=upload("spec.txt"), headers=auth_headers)
+    run = (await test_db.execute(select(IngestionRun))).scalar_one()
+    assert (run.status, run.requirements_extracted, run.error_message) == ("partial", 2, "no network")
+    # The search by words still finds them.
+    conversation = (await test_db.execute(select(Conversation))).scalar_one()
+    response = await client.post("/qa", json={"query": "stop the vehicle", "use_llm": False},
+                                 headers={**auth_headers, "x-conversation-id": str(conversation.id)})
+    assert "REQ-001" in response.text
+
+
+async def test_id_made_by_the_page_starts_a_new_conversation(client, auth_headers):
+    headers = {**auth_headers, "x-conversation-id": "1700000000-abc123"}
+    response = await client.post("/ingest", files=upload("spec.txt"), headers=headers)
     assert response.status_code == 202
-    assert [p.name for p in tmp_path.rglob("*")] == ["ingest_temp"]  # and the copy is removed

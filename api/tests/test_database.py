@@ -10,7 +10,6 @@ from app.models import Conversation, Requirement, Document, TestCase, ChatMessag
 
 
 @pytest.mark.asyncio
-@pytest.mark.integration
 class TestDatabaseModels:
     """Integration tests for database models."""
     

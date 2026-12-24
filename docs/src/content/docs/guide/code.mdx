@@ -5,9 +5,10 @@ description: Where each part is, and the main addresses of the API.
 
 | Path | Content |
 |---|---|
-| `api/app/routers/ingest.py` | reads files and finds requirements |
+| `api/app/extraction.py`, `detection.py` | reads files, finds and sorts requirements |
 | `api/app/routers/qa.py` | search and answers |
 | `api/app/routers/tests.py` | test cases, coverage, CSV export |
+| `api/app/case_writer.py` | writes a test case, with the model or from templates |
 | `api/app/llm_client.py` | requests to Mistral; the place to add another provider |
 | `api/migrations/` | database schema |
 | `assets/id_patterns.yaml` | forms of requirement numbers |

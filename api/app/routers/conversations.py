@@ -1,133 +1,67 @@
-# api/app/routers/conversations.py
-"""
-Conversation management endpoints.
-"""
-from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from typing import List
-from pydantic import BaseModel
+"""Conversations: one per project of the user, with its documents, requirements and tests."""
 from datetime import datetime
 from uuid import UUID
 
-from ..database import get_db
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ..auth import get_current_user
-from ..dependencies import require_conversation_access
-from ..models import Conversation
+from ..database import get_db
+from ..dependencies import owned_conversation
+from ..models import Conversation, Requirement
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
 class ConversationResponse(BaseModel):
-    id: str
+    id: UUID
     title: str
     ready: bool
     created_at: datetime
     updated_at: datetime
-    requirement_count: int | None = None
+    requirement_count: int
 
 
-@router.get("", response_model=List[ConversationResponse])
+# The count is a subquery, so the same selection serves one or all conversations.
+WITH_COUNT = select(
+    Conversation.id, Conversation.title, Conversation.ready, Conversation.created_at, Conversation.updated_at,
+    select(func.count()).where(Requirement.conversation_id == Conversation.id).scalar_subquery()
+    .label("requirement_count"),
+)
+
+
+@router.get("")
 async def list_conversations(
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    List all conversations for the current user.
-    """
-    user_id = UUID(user["user_id"])
-    
-    # Get conversations with requirement count
-    from ..models import Requirement
-    
-    result = await db.execute(
-        select(Conversation, func.count(Requirement.id).label("req_count"))
-        .outerjoin(Requirement, Conversation.id == Requirement.conversation_id)
-        .where(Conversation.user_id == user_id)
-        .group_by(Conversation.id)
-        .order_by(Conversation.created_at.desc())
-    )
-    
-    conversations = []
-    for conv, req_count in result:
-        conversations.append(ConversationResponse(
-            id=str(conv.id),
-            title=conv.title,
-            ready=conv.ready,
-            created_at=conv.created_at,
-            updated_at=conv.updated_at,
-            requirement_count=req_count or 0
-        ))
-    
-    return conversations
+    user: UUID = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> list[ConversationResponse]:
+    rows = await db.execute(WITH_COUNT.where(Conversation.user_id == user).order_by(Conversation.created_at.desc()))
+    return [ConversationResponse(**row._mapping) for row in rows]
 
 
-@router.get("/{conversation_id}", response_model=ConversationResponse)
+@router.get("/{conversation_id}")
 async def get_conversation(
-    conversation: Conversation = Depends(require_conversation_access),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Get details of a specific conversation.
-    """
-    from ..models import Requirement
-    
-    # Count requirements
-    req_count = await db.scalar(
-        select(func.count())
-        .select_from(Requirement)
-        .where(Requirement.conversation_id == conversation.id)
-    )
-    
-    return ConversationResponse(
-        id=str(conversation.id),
-        title=conversation.title,
-        ready=conversation.ready,
-        created_at=conversation.created_at,
-        updated_at=conversation.updated_at,
-        requirement_count=req_count or 0
-    )
+    conversation: Conversation = Depends(owned_conversation), db: AsyncSession = Depends(get_db)
+) -> ConversationResponse:
+    row = (await db.execute(WITH_COUNT.where(Conversation.id == conversation.id))).one()
+    return ConversationResponse(**row._mapping)
 
 
 @router.delete("/{conversation_id}")
 async def delete_conversation(
-    conversation: Conversation = Depends(require_conversation_access),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Delete a conversation and all related data.
-    CASCADE constraints handle deletion of:
-    - documents, requirements, embeddings, test_cases, chat_messages, ingestion_runs
-    """
-    conv_id = conversation.id
-    title = conversation.title
-    
+    conversation: Conversation = Depends(owned_conversation), db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Deletes the conversation with its documents, requirements, tests and messages."""
     await db.delete(conversation)
     await db.commit()
-    
-    return {
-        "status": "deleted",
-        "conversation_id": str(conv_id),
-        "title": title,
-        "message": "Conversation and all related data deleted successfully"
-    }
+    return {"status": "deleted", "conversation_id": str(conversation.id)}
 
 
 @router.patch("/{conversation_id}/title")
-async def update_conversation_title(
-    title: str,
-    conversation: Conversation = Depends(require_conversation_access),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Update conversation title.
-    """
-    conversation.title = title.strip()
+async def rename_conversation(
+    title: str, conversation: Conversation = Depends(owned_conversation), db: AsyncSession = Depends(get_db)
+) -> dict:
+    conversation.title = title.strip() or conversation.title
     await db.commit()
-    await db.refresh(conversation)
-    
-    return {
-        "status": "updated",
-        "conversation_id": str(conversation.id),
-        "title": conversation.title
-    }
+    return {"status": "updated", "conversation_id": str(conversation.id), "title": conversation.title}

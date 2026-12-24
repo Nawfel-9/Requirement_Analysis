@@ -1,7 +1,4 @@
-# api/app/models.py
-"""
-SQLAlchemy ORM models for Supabase PostgreSQL database.
-"""
+"""Tables of the database. Their schema is created by the files in migrations/."""
 from sqlalchemy import (
     Column, Text, Integer, BigInteger, Boolean, TIMESTAMP, 
     ForeignKey, ARRAY, Numeric, Index, UniqueConstraint, CheckConstraint, Uuid, JSON
@@ -9,45 +6,16 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-from sqlalchemy.types import TypeDecorator
 import uuid
+
+from pgvector.sqlalchemy import Vector
 
 from .database import Base
 
-# --- Multi-Database Compatibility Helpers ---
-
-# JSON: Use JSONB on Postgres, generic JSON on others (SQLite)
+# The application runs on PostgreSQL. The tests also run on SQLite, which has no JSONB, arrays or vectors.
 JSON_TYPE = JSON().with_variant(JSONB, "postgresql")
-
-# Text list: native ARRAY on Postgres, JSON on SQLite (used by the tests)
 TEXT_LIST = ARRAY(Text).with_variant(JSON(), "sqlite")
-
-# UUID: Use native UUID on Postgres, CHAR(32)/Standard Uuid on others
-# SQLAlchemy 2.0 'Uuid' type handles this automatically (native on PG, CHAR on SQLite)
-# But we need to match existing 'uuid' imports if used elsewhere.
-# We will use sqlalchemy.Uuid which is standard.
-
-# Vector: Use pgvector on Postgres, generic JSON/Array on others
-try:
-    from pgvector.sqlalchemy import Vector as PgVector
-except ImportError:
-    PgVector = None
-
-class SafeVector(TypeDecorator):
-    """
-    Vector type that uses pgvector on Postgres and JSON on SQLite.
-    """
-    impl = JSON
-    cache_ok = True
-
-    def __init__(self, dim):
-        self.dim = dim
-        super().__init__()
-
-    def load_dialect_impl(self, dialect):
-        if dialect.name == "postgresql" and PgVector:
-            return dialect.type_descriptor(PgVector(self.dim))
-        return dialect.type_descriptor(JSON())
+VECTOR = Vector(1024).with_variant(JSON(), "sqlite")  # the size given by mistral-embed
 
 
 class Conversation(Base):
@@ -132,7 +100,7 @@ class Embedding(Base):
     conversation_id = Column(Uuid(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     requirement_id = Column(Uuid(as_uuid=True), ForeignKey("requirements.id", ondelete="CASCADE"), nullable=False, index=True)
     model_name = Column(Text, nullable=False)
-    embedding = Column(SafeVector(1024))  # Adjust dimension based on model
+    embedding = Column(VECTOR)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
     
     __table_args__ = (
@@ -147,6 +115,8 @@ class Embedding(Base):
 
 
 class TestCase(Base):
+    __test__ = False  # not a test, whatever pytest thinks
+
     __tablename__ = "test_cases"
     
     id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -184,6 +154,10 @@ class TestCase(Base):
     # Relationships
     conversation = relationship("Conversation", back_populates="test_cases")
     requirement = relationship("Requirement", back_populates="test_cases")
+
+    @property
+    def req_id(self) -> str:
+        return self.requirement.req_id
 
 
 class ChatMessage(Base):

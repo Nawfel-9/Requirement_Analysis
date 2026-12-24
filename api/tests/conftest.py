@@ -27,7 +27,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool, StaticPool
 
-from app import database
+from app import database, llm_client
 from app.database import Base, get_db
 from app.main import app
 from app.models import Conversation
@@ -70,20 +70,17 @@ async def test_engine():
 async def test_db(test_engine, monkeypatch) -> AsyncGenerator[AsyncSession, None]:
     """A database session. Background tasks open their own on the same database."""
     session_factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
-    monkeypatch.setattr(database, "AsyncSessionLocal", session_factory)
+    monkeypatch.setattr(database, "new_session", session_factory)
     async with session_factory() as session:
         yield session
 
 
 @pytest_asyncio.fixture
-async def client(test_db, tmp_path, monkeypatch):
+async def client(test_db):
     """A client for the application. Requests go through the real authentication."""
-    from app.config import config
-
     async def override_get_db():
         yield test_db
 
-    monkeypatch.setattr(config, "storage_dir", str(tmp_path))
     app.dependency_overrides[get_db] = override_get_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
@@ -135,44 +132,37 @@ class FakeLLM:
     def __init__(self):
         self.prompts = []
 
-    async def embed(self, text):
+    async def embed(self, texts):
+        return [self.vector(text) for text in texts]
+
+    def vector(self, text):
         vector = np.zeros(1024)
         for word in re.findall(r"[a-z]{3,}", text.lower()):
             vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % 1024] += 1
         if not vector.any():
             vector[0] = 1
-        return {"embedding": (vector / np.linalg.norm(vector)).tolist()}
+        return (vector / np.linalg.norm(vector)).tolist()
 
-    async def generate(self, prompt, stream=False, **kwargs):
+    async def stream(self, prompt):
         self.prompts.append(prompt)
-        if stream:
-            async def tokens():
-                for token in ("Based on ", "the requirements, ", "see [REQ-001]."):
-                    yield token
-            return tokens()
+        for token in ("Based on ", "the requirements, ", "see [REQ-001]."):
+            yield token
+
+    async def generate(self, prompt):
+        self.prompts.append(prompt)
         if "relevance judge" in prompt:
-            return {"response": "no scores"}
+            return "no scores"
         if "test engineer" in prompt:
-            return {"response": json.dumps([{"title": "Check it", "steps": ["Do it"], "expected": "Done"}])}
-        return {"response": "{}"}
+            return json.dumps([{"title": "Check it", "steps": ["Do it"], "expected": "Done"}])
+        return "{}"
 
 
 @pytest.fixture(autouse=True)
 def fake_llm(monkeypatch):
     llm = FakeLLM()
-    monkeypatch.setattr("app.llm_client.get_llm_client", lambda: llm)
-    monkeypatch.setattr("app.routers.qa.get_llm_client", lambda: llm)
+    for name in ("embed", "stream", "generate"):
+        monkeypatch.setattr(llm_client, name, getattr(llm, name))
     return llm
-
-
-@pytest.fixture
-def sample_pdf_content():
-    """Sample PDF text content for testing ingestion."""
-    return """
-    REQ-001: The system shall provide user authentication.
-    REQ-002: The system should support PDF file uploads.
-    REQ-003: Performance must be maintained under 200ms response time.
-    """
 
 
 @pytest.fixture

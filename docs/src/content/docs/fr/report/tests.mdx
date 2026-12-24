@@ -16,6 +16,8 @@ On peut aussi écrire des tests à la main.
 
 On peut générer à nouveau les tests, par exemple après l’ajout d’un second document. Le programme ne remplace alors que les tests que personne n’a relus et ceux qui ont été rejetés. **Les tests approuvés, modifiés ou écrits à la main sont gardés**, et le modèle n’est pas sollicité pour un test qui existe déjà.
 
+Un test approuvé qui est modifié attend une nouvelle approbation, car personne n’a relu le nouveau texte. Le fichier CSV donne le statut de chaque test.
+
 Chaque test appartient à une exigence, et la base de données refuse un test qui n'en a pas. On en tire deux listes utiles :
 
 - les exigences qui **n'ont pas encore de test** ;
@@ -26,10 +28,3 @@ Chaque test appartient à une exigence, et la base de données refuse un test qu
 Chaque utilisateur a des conversations séparées, avec ses documents, ses exigences et ses tests. Le programme vérifie le propriétaire à chaque requête.
 
 Cette vérification manquait pour les cas de test. Une personne ayant un compte et connaissant les identifiants d'un test, longs et aléatoires, pouvait le lire, le modifier ou le supprimer. C'est corrigé, et un test automatique fait essayer chacune de ces actions à un second utilisateur.
-
-## Points d'attention
-
-| Comportement | Conséquence |
-|---|---|
-| Modifier un test approuvé le laisse approuvé | Le nouveau texte n'a pas été relu |
-| Le fichier CSV ne contient pas le statut | Les tests rejetés sont exportés comme les autres |

@@ -41,7 +41,6 @@ export function TestCasesSection({ conversationId }: TestCasesSectionProps) {
   const [regenerating, setRegenerating] = useState<string | null>(null);
 
   useEffect(() => {
-    loadTestCases();
     loadRequirements();
   }, [conversationId]);
 
@@ -73,7 +72,7 @@ export function TestCasesSection({ conversationId }: TestCasesSectionProps) {
 
   useEffect(() => {
     loadTestCases();
-  }, [filter]);
+  }, [conversationId, filter]);
 
   const handleEdit = (test: TestCase) => {
     setEditingTest(test);
@@ -144,9 +143,12 @@ export function TestCasesSection({ conversationId }: TestCasesSectionProps) {
     }
   };
 
-  const handleExport = () => {
-    // Use the existing CSV export endpoint (backward compatibility)
-    window.open(`/api/generate-tests/export/tests.csv?conversation_id=${conversationId}`, '_blank');
+  const handleExport = async () => {
+    try {
+      await api.downloadTests(conversationId);
+    } catch (error: any) {
+      alert(`Failed to export: ${error.message}`);
+    }
   };
 
   const filteredTests = testCases;

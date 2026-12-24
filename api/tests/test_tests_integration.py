@@ -47,7 +47,7 @@ async def test_generate_tests_with_no_requirements(client: AsyncClient, auth_hea
     data = response.json()
     assert data["total_requirements"] == 0
     assert data["total_tests"] == 0
-    assert data["coverage_req_to_test"] == 0.0
+    assert data["traceability"] == {}
 
 
 @pytest.mark.asyncio
@@ -87,7 +87,7 @@ async def test_generate_tests_creates_test_cases(client: AsyncClient, auth_heade
     
     assert data["total_requirements"] == 2
     assert data["total_tests"] == 4  # 2 reqs * 2 tests each
-    assert data["coverage_req_to_test"] == 200.0
+    assert all(len(ids) == 2 for ids in data["traceability"].values())
     assert len(data["traceability"]) == 2
     
     # Verify test cases in database
@@ -203,7 +203,7 @@ async def test_other_user_cannot_read_or_change_tests(client, auth_headers, othe
         response = await client.get(path, headers=headers)
         assert response.status_code == 404, path
         assert "Secret" not in response.text
-    assert (await client.get(f"/conversations/{test_conversation.id}", headers=other_headers)).status_code == 403
+    assert (await client.get(f"/conversations/{test_conversation.id}", headers=other_headers)).status_code == 404
     case_path = f"/tests/{case.id}"
     for method, path in [("GET", case_path), ("PUT", case_path), ("DELETE", case_path), ("PUT", case_path + "/approve"),
                          ("PUT", case_path + "/reject"), ("POST", case_path + "/regenerate")]:
@@ -229,14 +229,14 @@ async def one_requirement(auth_headers, test_db, test_conversation):
     return {**auth_headers, "x-conversation-id": str(test_conversation.id)}
 
 
-async def tests_of(client, headers):
+async def listed_tests(client, headers):
     return {t["test_id"]: t for t in (await client.get("/tests", headers=headers)).json()}
 
 
 async def test_generating_again_keeps_the_work_of_people(client, one_requirement):
     headers, body = one_requirement, {"max_per_req": 4, "use_llm": False}
     await client.post("/generate-tests", json=body, headers=headers)
-    before = await tests_of(client, headers)
+    before = await listed_tests(client, headers)
     approved, edited, rejected, pending = (before[f"TEST-001-0{i}"]["id"] for i in (1, 2, 3, 4))
     await client.put(f"/tests/{approved}/approve", headers=headers)
     await client.put(f"/tests/{edited}", json={"title": "My version"}, headers=headers)
@@ -250,7 +250,7 @@ async def test_generating_again_keeps_the_work_of_people(client, one_requirement
         assert (result["total_tests"], result["tests_kept"]) == (4, 2)
         assert len(result["traceability"]["REQ-001"]) == 4
 
-    after = {t["id"]: t for t in (await tests_of(client, headers)).values()}
+    after = {t["id"]: t for t in (await listed_tests(client, headers)).values()}
     assert len(after) == 5
     assert after[approved]["status"] == "approved"
     assert after[edited]["title"] == "My version"
@@ -261,7 +261,7 @@ async def test_generating_again_keeps_the_work_of_people(client, one_requirement
 async def test_no_request_to_the_model_when_everything_is_approved(client, one_requirement, fake_llm):
     headers, body = one_requirement, {"max_per_req": 1, "use_llm": True}
     await client.post("/generate-tests", json=body, headers=headers)
-    case = (await tests_of(client, headers))["TEST-001-01"]
+    case = (await listed_tests(client, headers))["TEST-001-01"]
     await client.put(f"/tests/{case['id']}/approve", headers=headers)
     requests = len(fake_llm.prompts)
     result = (await client.post("/generate-tests", json=body, headers=headers)).json()
@@ -280,4 +280,44 @@ async def test_numbers_of_tests_never_collide(client, one_requirement):
     await client.delete(f"/tests/{first['id']}", headers=headers)
     assert (await client.post("/tests", json=new, headers=headers)).status_code == 200
     assert second["test_id"] == "TEST-001-02"
-    assert set(await tests_of(client, headers)) == {"TEST-001-01", "TEST-001-02", "TEST-001-03"}
+    assert set(await listed_tests(client, headers)) == {"TEST-001-01", "TEST-001-02", "TEST-001-03"}
+
+
+async def test_regenerating_never_loses_the_test(client, one_requirement, fake_llm, monkeypatch):
+    headers = one_requirement
+    await client.post("/generate-tests", json={}, headers=headers)
+    [case] = (await client.get("/tests", headers=headers)).json()
+    path = f"/tests/{case['id']}"
+    await client.put(path, json={"title": "My version"}, headers=headers)
+
+    async def offline(prompt):
+        raise RuntimeError("no network")
+
+    working = fake_llm.generate
+    monkeypatch.setattr("app.llm_client.generate", offline)
+    assert (await client.post(path + "/regenerate", headers=headers)).status_code == 502
+    assert (await client.get(path, headers=headers)).json()["title"] == "My version"
+    monkeypatch.setattr("app.llm_client.generate", working)
+    new = (await client.post(path + "/regenerate", headers=headers)).json()
+    assert (new["title"], new["version"], new["is_edited"]) == ("Check it", 2, False)
+
+
+async def test_editing_an_approved_test_asks_for_a_new_review(client, one_requirement):
+    headers = one_requirement
+    await client.post("/generate-tests", json={}, headers=headers)
+    [case] = (await client.get("/tests", headers=headers)).json()
+    await client.put(f"/tests/{case['id']}/approve", headers=headers)
+    edited = (await client.put(f"/tests/{case['id']}", json={"expected": "Other"}, headers=headers)).json()
+    assert (edited["status"], edited["expected"], edited["req_id"]) == ("pending", "Other", "REQ-001")
+
+
+async def test_templates_replace_the_model_when_it_is_offline(client, one_requirement, monkeypatch):
+    async def offline(prompt):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr("app.llm_client.generate", offline)
+    await client.post("/generate-tests", json={"max_per_req": 3}, headers=one_requirement)
+    titles = [test["title"] for test in (await client.get("/tests", headers=one_requirement)).json()]
+    assert titles == ["Test REQ-001: Normal Operation", "Test REQ-001: Boundary Condition", "Test REQ-001: Error Handling"]
+    report = (await client.get("/generate-tests/coverage", headers=one_requirement)).json()
+    assert (report["coverage_percentage"], report["breakdown_by_status"]["pending"]) == (100.0, 3)
