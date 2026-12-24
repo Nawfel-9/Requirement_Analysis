@@ -14,6 +14,8 @@ On peut aussi écrire des tests à la main.
 
 ## Rien ne se perd en route
 
+On peut générer à nouveau les tests, par exemple après l’ajout d’un second document. Le programme ne remplace alors que les tests que personne n’a relus et ceux qui ont été rejetés. **Les tests approuvés, modifiés ou écrits à la main sont gardés**, et le modèle n’est pas sollicité pour un test qui existe déjà.
+
 Chaque test appartient à une exigence, et la base de données refuse un test qui n'en a pas. On en tire deux listes utiles :
 
 - les exigences qui **n'ont pas encore de test** ;
@@ -29,6 +31,5 @@ Cette vérification manquait pour les cas de test. Une personne ayant un compte 
 
 | Comportement | Conséquence |
 |---|---|
-| Générer à nouveau tous les tests supprime ceux écrits par le modèle | **Les tests approuvés et modifiés sont perdus** ; seuls ceux écrits à la main restent |
 | Modifier un test approuvé le laisse approuvé | Le nouveau texte n'a pas été relu |
 | Le fichier CSV ne contient pas le statut | Les tests rejetés sont exportés comme les autres |

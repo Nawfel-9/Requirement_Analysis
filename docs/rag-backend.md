@@ -593,7 +593,7 @@ The schema enforces REQ → TEST traceability:
 | **Manual vs Auto** | `is_manual` flag distinguishes user-created tests |
 | **Edit tracking** | `is_edited` flag marks modified tests |
 | **Approval workflow** | `status` enum: pending, approved, rejected |
-| **Regeneration** | Delete auto-generated, preserve manual tests |
+| **Regeneration** | Replaces generated tests that nobody reviewed; keeps manual, approved and edited tests |
 
 ### 9.4 Risks When RAG Accuracy Degrades
 

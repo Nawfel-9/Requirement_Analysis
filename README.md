@@ -14,7 +14,7 @@ Extracts requirements from documents, answers questions about them with citation
 | Find | Patterns recognize IDs such as `REQ-001`, `FSR-1.2` or `3.1.1`. Sentences with *shall*, *should*, *must* or *may* are kept when the document has no IDs. If nothing is found, a language model looks for the pattern. |
 | Classify | Keywords sort requirements into 12 automotive types, such as functional safety or diagnostics. Others are functional. |
 | Answer | The question is compared with every requirement (pgvector), a model ranks the results, and the answer cites the IDs. |
-| Test | A model writes test cases. If it fails, templates are used. Each one is approved, edited or rejected by a person. |
+| Test | A model writes test cases. If it fails, templates are used. Each one is approved, edited or rejected by a person, and reviewed tests are kept when tests are generated again. |
 
 Every requirement keeps the page, paragraph or line where it was found.
 
@@ -66,7 +66,6 @@ TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost/empty_db pytest
 ## Limits
 
 - The quality of the answers and of the generated tests has not been measured.
-- Generating the tests again deletes the approved ones, except those written by hand.
 - A sentence that mentions another ID ("as stated in REQ-001") is taken for a new requirement.
 - Scanned PDFs are not read, and complex tables may be read badly.
 - The patterns and keywords are in English. They can be changed in `assets/`.

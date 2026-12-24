@@ -68,6 +68,7 @@ class TestCaseCreate(BaseModel):
 class GenerateResult(BaseModel):
     total_requirements: int
     total_tests: int
+    tests_kept: int = 0  # approved or edited, from an earlier generation
     coverage_req_to_test: float
     traceability: Dict[str, List[str]]
 
@@ -84,6 +85,21 @@ class CoverageReport(BaseModel):
 
 def _test_id_for(req_id: str, idx: int = 1) -> str:
     return f"TEST-{req_id.replace('REQ-','')}-{idx:02d}"
+
+
+def _free_test_id(req_id: str, used: set) -> str:
+    """The first test ID of this requirement that is not used yet. Adds it to `used`."""
+    idx = 1
+    while _test_id_for(req_id, idx) in used:
+        idx += 1
+    test_id = _test_id_for(req_id, idx)
+    used.add(test_id)
+    return test_id
+
+
+def _is_reviewed(test: DBTestCase) -> bool:
+    """A person approved this test, or changed it without rejecting it."""
+    return test.status == "approved" or (test.is_edited and test.status != "rejected")
 
 
 def _get_domain_guidance(rtype: str) -> str:
@@ -466,22 +482,22 @@ async def generate_tests(
             traceability={}
         )
     
-    # SOLUTION B: Delete existing auto-generated tests to prevent ID collisions
-    # Preserve manual tests (is_manual=True)
-    print(f"🧹 Cleaning up existing auto-generated tests...")
-    delete_result = await db.execute(
-        select(DBTestCase).where(
-            DBTestCase.conversation_id == conv_id,
-            DBTestCase.is_manual == False  # Only delete auto-generated tests
-        )
+    # Replace the generated tests that nobody has reviewed. Keep the work of people:
+    # tests written by hand, approved or edited.
+    result = await db.execute(
+        select(DBTestCase)
+        .where(DBTestCase.conversation_id == conv_id)
+        .order_by(DBTestCase.test_id)
     )
-    existing_auto_tests = delete_result.scalars().all()
-    
-    for test in existing_auto_tests:
-        await db.delete(test)
-    
-    if existing_auto_tests:
-        print(f"📝 Deleted {len(existing_auto_tests)} auto-generated tests (manual tests preserved)")
+    used_ids = set()
+    reviewed = {}  # requirement -> generated tests that are kept
+    for test in result.scalars().all():
+        if test.is_manual or _is_reviewed(test):
+            used_ids.add(test.test_id)
+            if not test.is_manual:
+                reviewed.setdefault(test.requirement_id, []).append(test.test_id)
+        else:
+            await db.delete(test)
     
     await db.flush()  # Commit deletions before inserting new tests
     
@@ -492,6 +508,13 @@ async def generate_tests(
     print(f"🧪 Generating tests for {len(requirements)} requirements (use_llm={body.use_llm})...")
     
     for req in requirements:
+        kept = reviewed.get(req.id, [])
+        if kept:
+            traceability[req.req_id] = list(kept)
+        missing = body.max_per_req - len(kept)
+        if missing <= 0:
+            continue
+        
         # Use LLM or template generation
         if body.use_llm:
             test_cases = await _llm_generate_test_cases(
@@ -499,12 +522,12 @@ async def generate_tests(
                 req_id=req.req_id,
                 rtype=req.rtype_primary,
                 priority=req.priority,
-                max_tests=body.max_per_req
+                max_tests=missing
             )
         else:
             # Template-based generation - create unique variations for each test
             test_cases = []
-            for variation_idx in range(body.max_per_req):
+            for variation_idx in range(len(kept), body.max_per_req):
                 steps, expected = _template_steps_for_requirement(
                     req.text, 
                     req.rtype_primary,
@@ -528,8 +551,8 @@ async def generate_tests(
                 })
         
         # Store generated test cases
-        for i, tc in enumerate(test_cases[:body.max_per_req]):
-            test_id = _test_id_for(req.req_id, i + 1)
+        for tc in test_cases[:missing]:
+            test_id = _free_test_id(req.req_id, used_ids)
             
             # Store in database
             test_case = DBTestCase(
@@ -553,11 +576,14 @@ async def generate_tests(
     
     await db.commit()
     
-    coverage = round((tests_created / len(requirements)) * 100.0, 2)
+    tests_kept = sum(len(ids) for ids in reviewed.values())
+    total_tests = tests_created + tests_kept
+    coverage = round((total_tests / len(requirements)) * 100.0, 2)
     
     return GenerateResult(
         total_requirements=len(requirements),
-        total_tests=tests_created,
+        total_tests=total_tests,
+        tests_kept=tests_kept,
         coverage_req_to_test=coverage,
         traceability=traceability
     )
@@ -978,17 +1004,10 @@ async def create_manual_test_case(
     if not req:
         raise HTTPException(status_code=404, detail=f"Requirement {test_data.req_id} not found")
     
-    # Count existing tests for this requirement to generate test_id
     result = await db.execute(
-        select(DBTestCase).where(
-            DBTestCase.requirement_id == req.id
-        )
+        select(DBTestCase.test_id).where(DBTestCase.conversation_id == conv_id)
     )
-    existing_tests = result.scalars().all()
-    next_idx = len(existing_tests) + 1
-    
-    # Generate test_id
-    test_id_str = _test_id_for(test_data.req_id, next_idx)
+    test_id_str = _free_test_id(test_data.req_id, set(result.scalars().all()))
     
     # Create test case
     new_test = DBTestCase(

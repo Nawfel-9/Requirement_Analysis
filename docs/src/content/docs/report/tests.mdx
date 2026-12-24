@@ -14,6 +14,8 @@ Tests can also be written by hand.
 
 ## Nothing is lost on the way
 
+Tests can be generated again, for example after a second document is added. The program then replaces only the tests nobody has reviewed, and those that were rejected. **Tests that were approved, edited or written by hand are kept**, and the model is not asked for a test that already exists.
+
 Each test belongs to one requirement, and the database refuses a test without one. This gives two useful lists:
 
 - the requirements that **have no test yet**;
@@ -29,6 +31,5 @@ This check was missing for test cases. Anyone with an account who knew the ident
 
 | Behaviour | Consequence |
 |---|---|
-| Generating all the tests again deletes those written by the model | **Approved and edited tests are lost**; only those written by hand stay |
 | Editing an approved test leaves it approved | The new text has not been reviewed |
 | The CSV file does not contain the status | Rejected tests are exported like the others |

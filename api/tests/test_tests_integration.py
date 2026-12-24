@@ -218,3 +218,66 @@ async def test_other_user_cannot_read_or_change_tests(client, auth_headers, othe
     assert case.meta["approved_by"] == str(test_conversation.user_id)
     assert datetime.fromisoformat(case.meta["approved_at"]).year >= 2026
     assert (await client.delete(case_path, headers=own)).status_code == 200
+
+
+@pytest.fixture
+async def one_requirement(auth_headers, test_db, test_conversation):
+    """Headers of a conversation with a single requirement, REQ-001."""
+    from app.models import Requirement
+    test_db.add(Requirement(conversation_id=test_conversation.id, req_id="REQ-001", text="The system shall stop."))
+    await test_db.commit()
+    return {**auth_headers, "x-conversation-id": str(test_conversation.id)}
+
+
+async def tests_of(client, headers):
+    return {t["test_id"]: t for t in (await client.get("/tests", headers=headers)).json()}
+
+
+async def test_generating_again_keeps_the_work_of_people(client, one_requirement):
+    headers, body = one_requirement, {"max_per_req": 4, "use_llm": False}
+    await client.post("/generate-tests", json=body, headers=headers)
+    before = await tests_of(client, headers)
+    approved, edited, rejected, pending = (before[f"TEST-001-0{i}"]["id"] for i in (1, 2, 3, 4))
+    await client.put(f"/tests/{approved}/approve", headers=headers)
+    await client.put(f"/tests/{edited}", json={"title": "My version"}, headers=headers)
+    await client.put(f"/tests/{rejected}", json={"title": "Bad version"}, headers=headers)
+    await client.put(f"/tests/{rejected}/reject", headers=headers)
+    manual = (await client.post("/tests", headers=headers, json={
+        "req_id": "REQ-001", "title": "By hand", "steps": ["Look"], "expected": "Fine"})).json()
+
+    for _ in range(2):  # Again and again
+        result = (await client.post("/generate-tests", json=body, headers=headers)).json()
+        assert (result["total_tests"], result["tests_kept"]) == (4, 2)
+        assert len(result["traceability"]["REQ-001"]) == 4
+
+    after = {t["id"]: t for t in (await tests_of(client, headers)).values()}
+    assert len(after) == 5
+    assert after[approved]["status"] == "approved"
+    assert after[edited]["title"] == "My version"
+    assert after[manual["id"]]["title"] == "By hand"
+    assert rejected not in after and pending not in after
+
+
+async def test_no_request_to_the_model_when_everything_is_approved(client, one_requirement, fake_llm):
+    headers, body = one_requirement, {"max_per_req": 1, "use_llm": True}
+    await client.post("/generate-tests", json=body, headers=headers)
+    case = (await tests_of(client, headers))["TEST-001-01"]
+    await client.put(f"/tests/{case['id']}/approve", headers=headers)
+    requests = len(fake_llm.prompts)
+    result = (await client.post("/generate-tests", json=body, headers=headers)).json()
+    assert result["total_tests"] == 1 and len(fake_llm.prompts) == requests
+
+
+async def test_numbers_of_tests_never_collide(client, one_requirement):
+    headers = one_requirement
+    new = {"req_id": "REQ-001", "title": "By hand", "steps": ["Look"], "expected": "Fine"}
+    first = (await client.post("/tests", json=new, headers=headers)).json()
+    second = (await client.post("/tests", json=new, headers=headers)).json()
+    # Generating after a test written by hand
+    response = await client.post("/generate-tests", json={"max_per_req": 1, "use_llm": False}, headers=headers)
+    assert response.status_code == 200
+    # Writing one by hand after a deletion
+    await client.delete(f"/tests/{first['id']}", headers=headers)
+    assert (await client.post("/tests", json=new, headers=headers)).status_code == 200
+    assert second["test_id"] == "TEST-001-02"
+    assert set(await tests_of(client, headers)) == {"TEST-001-01", "TEST-001-02", "TEST-001-03"}
