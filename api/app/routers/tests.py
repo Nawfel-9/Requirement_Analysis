@@ -20,6 +20,13 @@ router = APIRouter(prefix="/tests", tags=["tests"])
 # Keep backward compatibility with old /generate-tests endpoint
 generate_router = APIRouter(prefix="/generate-tests", tags=["tests"])
 
+def _owned_by(user: dict):
+    """Condition: the test case is in a conversation of this user."""
+    return DBTestCase.conversation_id.in_(
+        select(Conversation.id).where(Conversation.user_id == UUID(user["user_id"]))
+    )
+
+
 class GenerateRequest(BaseModel):
     max_per_req: int = 1
     use_llm: bool = True  # Default to LLM generation for quality test steps
@@ -562,6 +569,16 @@ async def export_tests_csv(
     
     conv_id = UUID(x_conversation_id)
     
+    # Verify conversation access
+    result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == conv_id,
+            Conversation.user_id == UUID(user["user_id"])
+        )
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    
     # Load test cases with their linked requirements to get the actual req_id
     result = await db.execute(
         select(DBTestCase, Requirement.req_id)
@@ -747,7 +764,8 @@ async def get_test_case(
         .join(Requirement, DBTestCase.requirement_id == Requirement.id)
         .where(
             DBTestCase.id == test_id,
-            DBTestCase.conversation_id == conv_id
+            DBTestCase.conversation_id == conv_id,
+            _owned_by(user)
         )
     )
     row = result.first()
@@ -794,7 +812,8 @@ async def update_test_case(
     result = await db.execute(
         select(DBTestCase).where(
             DBTestCase.id == test_id,
-            DBTestCase.conversation_id == conv_id
+            DBTestCase.conversation_id == conv_id,
+            _owned_by(user)
         )
     )
     test = result.scalar_one_or_none()
@@ -862,7 +881,8 @@ async def regenerate_test_case(
         .join(Requirement, DBTestCase.requirement_id == Requirement.id)
         .where(
             DBTestCase.id == test_id,
-            DBTestCase.conversation_id == conv_id
+            DBTestCase.conversation_id == conv_id,
+            _owned_by(user)
         )
     )
     row = result.first()
@@ -1019,7 +1039,8 @@ async def approve_test_case(
     result = await db.execute(
         select(DBTestCase).where(
             DBTestCase.id == test_id,
-            DBTestCase.conversation_id == conv_id
+            DBTestCase.conversation_id == conv_id,
+            _owned_by(user)
         )
     )
     test = result.scalar_one_or_none()
@@ -1054,7 +1075,8 @@ async def reject_test_case(
     result = await db.execute(
         select(DBTestCase).where(
             DBTestCase.id == test_id,
-            DBTestCase.conversation_id == conv_id
+            DBTestCase.conversation_id == conv_id,
+            _owned_by(user)
         )
     )
     test = result.scalar_one_or_none()
@@ -1088,7 +1110,8 @@ async def delete_test_case(
     result = await db.execute(
         select(DBTestCase).where(
             DBTestCase.id == test_id,
-            DBTestCase.conversation_id == conv_id
+            DBTestCase.conversation_id == conv_id,
+            _owned_by(user)
         )
     )
     test = result.scalar_one_or_none()

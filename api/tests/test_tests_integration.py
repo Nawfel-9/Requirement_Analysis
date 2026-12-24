@@ -4,7 +4,7 @@ Integration tests for the test generation router.
 """
 import pytest
 from httpx import AsyncClient
-from uuid import uuid4
+from uuid import UUID
 
 @pytest.mark.asyncio
 async def test_generate_tests_requires_auth(client: AsyncClient):
@@ -25,11 +25,11 @@ async def test_generate_tests_requires_conversation_id(client: AsyncClient, auth
 
 
 @pytest.mark.asyncio
-async def test_generate_tests_with_no_requirements(client: AsyncClient, auth_headers: dict, test_db):
+async def test_generate_tests_with_no_requirements(client: AsyncClient, auth_headers: dict, mock_user, test_db):
     """Test test generation with no requirements."""
     from app.models import Conversation
     
-    conv = Conversation(user_id=uuid4(), title="Test", ready=False)
+    conv = Conversation(user_id=UUID(mock_user["user_id"]), title="Test", ready=False)
     test_db.add(conv)
     await test_db.commit()
     await test_db.refresh(conv)
@@ -49,13 +49,13 @@ async def test_generate_tests_with_no_requirements(client: AsyncClient, auth_hea
 
 
 @pytest.mark.asyncio
-async def test_generate_tests_creates_test_cases(client: AsyncClient, auth_headers: dict, test_db, sample_requirements):
+async def test_generate_tests_creates_test_cases(client: AsyncClient, auth_headers: dict, mock_user, test_db, sample_requirements):
     """Test that test generation creates test cases in database."""
     from app.models import Conversation, Requirement, TestCase
     from sqlalchemy import select
     
     # Create conversation with requirements
-    conv = Conversation(user_id=uuid4(), title="Test", ready=True)
+    conv = Conversation(user_id=UUID(mock_user["user_id"]), title="Test", ready=True)
     test_db.add(conv)
     await test_db.flush()
     
@@ -97,11 +97,11 @@ async def test_generate_tests_creates_test_cases(client: AsyncClient, auth_heade
 
 
 @pytest.mark.asyncio
-async def test_generate_tests_traceability(client: AsyncClient, auth_headers: dict, test_db, sample_requirements):
+async def test_generate_tests_traceability(client: AsyncClient, auth_headers: dict, mock_user, test_db, sample_requirements):
     """Test that traceability matrix is correctly generated."""
     from app.models import Conversation, Requirement
     
-    conv = Conversation(user_id=uuid4(), title="Test", ready=True)
+    conv = Conversation(user_id=UUID(mock_user["user_id"]), title="Test", ready=True)
     test_db.add(conv)
     await test_db.flush()
     
@@ -133,11 +133,11 @@ async def test_generate_tests_traceability(client: AsyncClient, auth_headers: di
 
 
 @pytest.mark.asyncio
-async def test_export_tests_csv(client: AsyncClient, auth_headers: dict, test_db):
+async def test_export_tests_csv(client: AsyncClient, auth_headers: dict, mock_user, test_db):
     """Test CSV export of test cases."""
     from app.models import Conversation, Requirement, TestCase
     
-    conv = Conversation(user_id=uuid4(), title="Test", ready=True)
+    conv = Conversation(user_id=UUID(mock_user["user_id"]), title="Test", ready=True)
     test_db.add(conv)
     await test_db.flush()
     
@@ -171,3 +171,45 @@ async def test_export_tests_csv(client: AsyncClient, auth_headers: dict, test_db
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/csv; charset=utf-8"
     assert "TEST-001-01" in response.text
+
+
+async def test_generate_tests_with_llm(client, auth_headers, test_db, test_conversation):
+    from app.models import Requirement
+    test_db.add(Requirement(conversation_id=test_conversation.id, req_id="REQ-001", text="Test requirement"))
+    await test_db.commit()
+    headers = {**auth_headers, "x-conversation-id": str(test_conversation.id)}
+    response = await client.post("/generate-tests", json={"max_per_req": 1, "use_llm": True}, headers=headers)
+    assert response.json()["total_tests"] == 1
+    listed = (await client.get("/tests", headers=headers)).json()
+    assert [t["title"] for t in listed] == ["Check it"]
+
+
+async def test_other_user_cannot_read_or_change_tests(client, auth_headers, other_headers, test_db, test_conversation):
+    from app.models import Requirement, TestCase
+    req = Requirement(conversation_id=test_conversation.id, req_id="REQ-001", text="Secret")
+    test_db.add(req)
+    await test_db.flush()
+    case = TestCase(
+        conversation_id=test_conversation.id, requirement_id=req.id, test_id="TEST-001-01",
+        title="Secret test", steps=["Step"], expected="Result",
+    )
+    test_db.add(case)
+    await test_db.commit()
+
+    headers = {**other_headers, "x-conversation-id": str(test_conversation.id)}
+    for path in ("/generate-tests/export/tests.csv", "/generate-tests/coverage", "/tests", "/qa/requirements"):
+        response = await client.get(path, headers=headers)
+        assert response.status_code == 404, path
+        assert "Secret" not in response.text
+    assert (await client.get(f"/conversations/{test_conversation.id}", headers=other_headers)).status_code == 403
+    case_path = f"/tests/{case.id}"
+    for method, path in [("GET", case_path), ("PUT", case_path), ("DELETE", case_path), ("PUT", case_path + "/approve"),
+                         ("PUT", case_path + "/reject"), ("POST", case_path + "/regenerate")]:
+        response = await client.request(method, path, headers=headers, json={"title": "Changed"} if method == "PUT" else None)
+        assert response.status_code == 404, (method, path)
+
+    # The owner still can
+    own = {**auth_headers, "x-conversation-id": str(test_conversation.id)}
+    assert (await client.get(case_path, headers=own)).json()["title"] == "Secret test"
+    assert (await client.put(case_path + "/approve", headers=own)).status_code == 200
+    assert (await client.delete(case_path, headers=own)).status_code == 200

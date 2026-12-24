@@ -1,117 +1,125 @@
 # api/tests/conftest.py
 """
-Pytest configuration and fixtures for Requirements Engineering platform tests.
+Fixtures for the tests. No API key and no network are needed.
+
+By default the tests run on an in-memory SQLite database. Vector search needs PostgreSQL
+with pgvector: set TEST_DATABASE_URL (postgresql+asyncpg://...) to an EMPTY, throwaway
+database to run every test there, on the schema built by the files in migrations/.
 """
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+from typing import AsyncGenerator
+from uuid import UUID, uuid4
+
+# The application reads its settings when it is imported
+os.environ["SUPABASE_JWT_SECRET"] = "test-secret-key-with-at-least-32-chars"
+os.environ["MISTRAL_API_KEY"] = "not-a-real-key"
+os.environ["MISTRAL_API_KEY_2"] = ""
+
+import jwt
+import numpy as np
 import pytest
 import pytest_asyncio
-import contextlib
-import json
-from typing import AsyncGenerator
-from typing import AsyncGenerator
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from httpx import AsyncClient, ASGITransport
-from uuid import uuid4
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool, StaticPool
 
+from app import database
 from app.database import Base, get_db
 from app.main import app
 from app.models import Conversation
 
+POSTGRES_URL = os.getenv("TEST_DATABASE_URL")
+MIGRATIONS = Path(__file__).parents[1] / "migrations"
 
-# Test database URL (in-memory SQLite for fast tests)
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+needs_postgres = pytest.mark.skipif(not POSTGRES_URL, reason="needs TEST_DATABASE_URL (PostgreSQL with pgvector)")
+
+# The parts of Supabase that the migrations refer to
+SUPABASE_STUB = """
+DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users (id UUID PRIMARY KEY);
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS UUID AS $$ SELECT NULL::uuid $$ LANGUAGE sql;
+"""
 
 
 @pytest_asyncio.fixture
 async def test_engine():
-    """Create test database engine with in-memory SQLite."""
-    engine = create_async_engine(
-        TEST_DATABASE_URL,
-        echo=False,
-        future=True,
-    )
-    
-    # Create all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    
+    """A database with an empty schema."""
+    if POSTGRES_URL:
+        engine = create_async_engine(POSTGRES_URL, poolclass=NullPool)
+        async with engine.connect() as conn:
+            raw = (await conn.get_raw_connection()).driver_connection
+            await raw.execute(SUPABASE_STUB)
+            for path in sorted(MIGRATIONS.glob("*.sql")):
+                await raw.execute(path.read_text(encoding="utf-8"))
+            # Users live in Supabase Auth, which the tests do not have
+            await raw.execute("ALTER TABLE conversations DROP CONSTRAINT conversations_user_id_fkey")
+    else:
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
     yield engine
-    
-    # Drop all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    
     await engine.dispose()
 
 
 @pytest_asyncio.fixture
-async def test_db(test_engine) -> AsyncGenerator[AsyncSession, None]:
-    """Create test database session."""
-    AsyncTestingSessionLocal = async_sessionmaker(
-        test_engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-    
-    async with AsyncTestingSessionLocal() as session:
+async def test_db(test_engine, monkeypatch) -> AsyncGenerator[AsyncSession, None]:
+    """A database session. Background tasks open their own on the same database."""
+    session_factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database, "AsyncSessionLocal", session_factory)
+    async with session_factory() as session:
         yield session
 
 
 @pytest_asyncio.fixture
-async def client(test_db, mock_user):
-    """
-    Create test client with database override.
-    """
-    from app.auth import get_current_user
-    
-    # Override database dependency
+async def client(test_db, tmp_path, monkeypatch):
+    """A client for the application. Requests go through the real authentication."""
+    from app.config import config
+
     async def override_get_db():
         yield test_db
-    
+
+    monkeypatch.setattr(config, "storage_dir", str(tmp_path))
     app.dependency_overrides[get_db] = override_get_db
-    
-    # Override auth dependency
-    async def override_get_current_user():
-        return mock_user
-        
-    app.dependency_overrides[get_current_user] = override_get_current_user
-    
-    # Create test client
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
-    
-    # Clean up
     app.dependency_overrides.clear()
+
+
+def token_for(user_id: str) -> dict:
+    """Authorization header with a valid token for this user."""
+    token = jwt.encode(
+        {"sub": user_id, "aud": "authenticated", "email": "test@example.com"},
+        os.environ["SUPABASE_JWT_SECRET"], algorithm="HS256",
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
 def mock_user():
-    """Mock authenticated user data."""
-    return {
-        "user_id": str(uuid4()),
-        "email": "test@example.com",
-        "role": "authenticated"
-    }
+    return {"user_id": str(uuid4()), "email": "test@example.com", "role": "authenticated"}
 
 
 @pytest.fixture
 def auth_headers(mock_user):
-    """
-    Generate mock authorization headers.
-    In real tests, you would generate a valid JWT.
-    For now, we'll mock the get_current_user dependency.
-    """
-    # Note: In production tests, generate real JWTs or mock the auth dependency
-    return {
-        "Authorization": f"Bearer mock-token-{mock_user['user_id']}"
-    }
+    return token_for(mock_user["user_id"])
+
+
+@pytest.fixture
+def other_headers():
+    """A second user, who must never see the data of the first."""
+    return token_for(str(uuid4()))
 
 
 @pytest_asyncio.fixture
 async def test_conversation(test_db, mock_user):
     """Create a test conversation."""
     conversation = Conversation(
-        user_id=mock_user["user_id"],
+        user_id=UUID(mock_user["user_id"]),
         title="Test Conversation",
         ready=True
     )
@@ -121,64 +129,40 @@ async def test_conversation(test_db, mock_user):
     return conversation
 
 
+class FakeLLM:
+    """Replaces Mistral. Texts that share words get similar embeddings."""
+
+    def __init__(self):
+        self.prompts = []
+
+    async def embed(self, text):
+        vector = np.zeros(1024)
+        for word in re.findall(r"[a-z]{3,}", text.lower()):
+            vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % 1024] += 1
+        if not vector.any():
+            vector[0] = 1
+        return {"embedding": (vector / np.linalg.norm(vector)).tolist()}
+
+    async def generate(self, prompt, stream=False, **kwargs):
+        self.prompts.append(prompt)
+        if stream:
+            async def tokens():
+                for token in ("Based on ", "the requirements, ", "see [REQ-001]."):
+                    yield token
+            return tokens()
+        if "relevance judge" in prompt:
+            return {"response": "no scores"}
+        if "test engineer" in prompt:
+            return {"response": json.dumps([{"title": "Check it", "steps": ["Do it"], "expected": "Done"}])}
+        return {"response": "{}"}
+
+
 @pytest.fixture(autouse=True)
-def mock_llm_calls(monkeypatch):
-    """
-    Auto-mock all LLM API calls to avoid dependency on Ollama during tests.
-    """
-    import httpx
-    from unittest.mock import AsyncMock
-    
-    async def mock_post(*args, **kwargs):
-        """Mock httpx.AsyncClient.post for LLM calls."""
-        url = str(args[0]) if args else kwargs.get("url", "")
-        
-        # Mock Ollama embeddings
-        if "embeddings" in url:
-            return AsyncMock(
-                status_code=200,
-                json=lambda: {"embedding": [0.1] * 768}
-            )
-        
-        # Mock Ollama generation
-        if "generate" in url:
-            return AsyncMock(
-                status_code=200,
-                json=lambda: {"response": "Mocked LLM response"}
-            )
-        
-        # Default mock
-        return AsyncMock(status_code=200, json=lambda: {})
-    
-        return AsyncMock(status_code=200, json=lambda: {})
-    
-    monkeypatch.setattr("httpx.AsyncClient.post", mock_post)
-
-    original_stream = httpx.AsyncClient.stream
-
-    # Mock stream for Ollama
-    @contextlib.asynccontextmanager
-    async def mock_stream(self, method, url, *args, **kwargs):
-        # Only mock Ollama calls
-        if "ollama" in str(url) or "api/generate" in str(url):
-            class MockResponse:
-                def __init__(self):
-                    self.status_code = 200
-                    self.headers = {"content-type": "text/event-stream"}
-                
-                async def aiter_lines(self):
-                    # Yield chunks simulating Ollama
-                    yield json.dumps({"response": "Mocked ", "done": False})
-                    yield json.dumps({"response": "Streaming ", "done": False})
-                    yield json.dumps({"response": "Response", "done": True})
-            
-            yield MockResponse()
-        else:
-            # Delegate to original stream for app requests
-            async with original_stream(self, method, url, *args, **kwargs) as resp:
-                yield resp
-
-    monkeypatch.setattr("httpx.AsyncClient.stream", mock_stream)
+def fake_llm(monkeypatch):
+    llm = FakeLLM()
+    monkeypatch.setattr("app.llm_client.get_llm_client", lambda: llm)
+    monkeypatch.setattr("app.routers.qa.get_llm_client", lambda: llm)
+    return llm
 
 
 @pytest.fixture

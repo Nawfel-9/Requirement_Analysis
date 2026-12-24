@@ -762,7 +762,7 @@ export default function HomePage() {
                     <h2 className="text-sm font-semibold">Chat about your requirements</h2>
                     <div className="h-64 overflow-y-auto rounded border p-3 text-sm">
                       {activeMessages.length === 0 && (
-                        <div className="text-xs text-muted-foreground">You are talking to Ollama with requirements expert persona</div>
+                        <div className="text-xs text-muted-foreground">Ask a question about the requirements of this conversation.</div>
                       )}
                       {activeMessages.map(m => (
                         <div key={m.id} className={`mb-2 flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>

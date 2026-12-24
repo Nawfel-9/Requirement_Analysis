@@ -24,15 +24,15 @@ async function FAQPage() {
   const faqItems = [
     {
       question: `What is ReqAI?`,
-      answer: `ReqAI is a local-first AI platform for requirements engineering. It helps you extract requirements from documents (PDF, DOCX), classify them automatically, ask questions using RAG (Retrieval-Augmented Generation), and generate test cases with full traceability.`,
+      answer: `ReqAI is an assistant for requirements engineering. It extracts requirements from documents, classifies them, answers questions about them with citations, and generates test cases linked to each requirement.`,
     },
     {
       question: `Does my data leave my network?`,
-      answer: `No. ReqAI is designed with a local-first architecture. All AI processing happens on your infrastructure using Ollama-powered LLMs. Your sensitive specification documents never leave your network.`,
+      answer: `Yes. The text of your documents is sent to Mistral AI to compute embeddings and answers, and is stored in your Supabase database. Do not upload confidential documents without permission.`,
     },
     {
       question: `What types of requirements can ReqAI classify?`,
-      answer: `ReqAI supports 13+ requirement types out of the box: functional, functional safety, cybersecurity, timing/real-time, diagnostics (OBD/UDS), interface/HMI, ECU networking, performance, reliability, environmental/EMC, compliance, testing/validation, and security/privacy.`,
+      answer: `ReqAI supports 13 requirement types: functional, functional safety, cybersecurity, timing/real-time, diagnostics (OBD/UDS), interface/HMI, ECU networking, performance, reliability, environmental/EMC, compliance, testing/validation, and security/privacy.`,
     },
     {
       question: `What document formats are supported?`,
@@ -40,7 +40,7 @@ async function FAQPage() {
     },
     {
       question: `How does the Q&A feature work?`,
-      answer: `ReqAI uses FAISS for semantic search and your chosen Ollama model for answer generation. When you ask a question, it finds the most relevant requirements, then generates an accurate answer with citations.`,
+      answer: `ReqAI searches your requirements by meaning with pgvector, asks a Mistral model to rank the results, then writes an answer that cites the requirement IDs. Check the citations: a language model can be wrong.`,
     },
     {
       question: `Can I generate test cases automatically?`,
@@ -48,11 +48,7 @@ async function FAQPage() {
     },
     {
       question: `How do I deploy ReqAI?`,
-      answer: `ReqAI uses Docker Compose for easy deployment. A single command boots the API, Ollama, and optional MLflow server. Check the README for detailed setup instructions.`,
-    },
-    {
-      question: `Is there experiment tracking?`,
-      answer: `Yes. ReqAI integrates with MLflow for telemetry. Every ingestion run is logged with DVC hashes for full reproducibility and audit trails.`,
+      answer: `You need a Supabase project and a Mistral API key. Docker Compose starts the API, and pnpm starts the website. The README explains each step.`,
     },
   ];
 

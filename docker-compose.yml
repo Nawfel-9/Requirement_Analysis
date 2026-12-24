@@ -7,24 +7,15 @@ services:
     env_file:
       - .env
     environment:
-      - MISTRAL_API_KEY=your-mistral-api-key-here
       - STORAGE_DIR=/data # inside container
     volumes:
       - ./assets:/data # host ./assets → container /data
     ports:
       - "8000:8000"
-    # NVIDIA GPU (desktop-friendly). If you don't have GPU, comment this line:
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: [ "gpu" ]
-    # Alternative GPU flag for recent Docker Compose + NVIDIA toolkit:
-    # gpus: all
 
-
-
+  # Optional: docker compose --profile mlflow up
   mlflow:
+    profiles: [mlflow]
     image: python:3.11-slim
     command: bash -lc "pip install mlflow==2.14.0 && mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri /mlruns --default-artifact-root /mlruns"
     ports:

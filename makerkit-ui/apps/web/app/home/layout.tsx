@@ -23,12 +23,12 @@ import { HomeSidebar } from './_components/home-sidebar';
 async function getUserSafely() {
   try {
     const client = getSupabaseServerClient();
-    const { data, error } = await client.auth.getUser();
+    const { data, error } = await client.auth.getClaims();
     if (error) {
       console.error('Auth error in layout:', error);
       return null;
     }
-    return data.user;
+    return data?.claims ?? null;
   } catch (err) {
     console.error('Failed to get user:', err);
     return null;

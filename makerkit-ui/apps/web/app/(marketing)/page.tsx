@@ -1,4 +1,3 @@
-import Image from 'next/image';
 import Link from 'next/link';
 
 import {
@@ -34,7 +33,7 @@ function Home() {
         <Hero
           pill={
             <Pill label={'AI-Powered'}>
-              <span>Local-First Requirements Engineering Platform</span>
+              <span>Requirements Engineering Assistant</span>
             </Pill>
           }
           title={
@@ -48,23 +47,10 @@ function Home() {
           subtitle={
             <span>
               Ingest specifications, extract requirements with AI, ask questions
-              using RAG, and auto-generate test cases — all running locally with
-              full data privacy.
+              about them, and generate test cases linked to each requirement.
             </span>
           }
           cta={<MainCallToActionButton />}
-          image={
-            <Image
-              priority
-              className={
-                'dark:border-primary/10 rounded-2xl border border-gray-200'
-              }
-              width={3558}
-              height={2222}
-              src={`/images/dashboard.webp`}
-              alt={`Requirements Engineering Dashboard`}
-            />
-          }
         />
       </div>
 
@@ -105,7 +91,7 @@ function Home() {
                   'relative col-span-2 w-full overflow-hidden lg:col-span-1'
                 }
                 label={'RAG-Powered Q&A'}
-                description={`Ask natural language questions about your requirements. Semantic search with FAISS retrieves relevant context, and the LLM generates accurate, cited answers.`}
+                description={`Ask natural language questions about your requirements. Search by meaning finds the relevant ones, and the answer cites their IDs.`}
               />
 
               <FeatureCard
@@ -117,7 +103,7 @@ function Home() {
               <FeatureCard
                 className={'relative col-span-2 overflow-hidden'}
                 label={'Traceability Matrix'}
-                description={`Track coverage from requirements to tests. Export to Excel, CSV, or JSON for integration with your existing tools and compliance workflows.`}
+                description={`See which requirements have tests and which do not. Export the test cases to CSV for your other tools.`}
               />
             </FeatureGrid>
           </FeatureShowcase>
@@ -149,14 +135,14 @@ function Home() {
                 className={
                   'relative col-span-2 w-full overflow-hidden lg:col-span-1'
                 }
-                label={'Local-First Architecture'}
-                description={`All processing happens on your infrastructure. Ollama-powered LLMs and embeddings run in Docker — no data leaves your network.`}
+                label={'Hosted Models'}
+                description={`The text of your documents is sent to Mistral AI for embeddings and answers, and stored in your Supabase database. Do not upload confidential documents without permission.`}
               />
 
               <FeatureCard
                 className={'relative col-span-2 overflow-hidden lg:col-span-1'}
-                label={'MLflow Telemetry'}
-                description={`Track every ingestion run with MLflow. Reproducible experiments, DVC-managed artifacts, and full audit trails for compliance.`}
+                label={'Source of Every Requirement'}
+                description={`Each requirement keeps the page, paragraph or line where it was found, so you can check it in the document.`}
               />
 
               <FeatureCard
@@ -216,20 +202,8 @@ function Home() {
             icon={<TestTube2 className="h-8 w-8" />}
             step="4"
             title="Generate Tests"
-            description="Create test cases with traceability. Export to Excel for your QA team."
+            description="Create test cases linked to each requirement, review them and export to CSV."
           />
-        </div>
-      </div>
-
-      {/* Stats Section */}
-      <div className={'container mx-auto'}>
-        <div className="bg-muted/50 rounded-2xl p-8 md:p-12">
-          <div className="grid gap-8 md:grid-cols-4 text-center">
-            <StatItem value="13+" label="Requirement Types" />
-            <StatItem value="100%" label="Local Processing" />
-            <StatItem value="5+" label="Export Formats" />
-            <StatItem value="∞" label="Scalable Sessions" />
-          </div>
         </div>
       </div>
     </div>
@@ -286,15 +260,6 @@ function WorkflowStep({
       </span>
       <h3 className="font-semibold text-lg mb-2 dark:text-white">{title}</h3>
       <p className="text-muted-foreground text-sm">{description}</p>
-    </div>
-  );
-}
-
-function StatItem({ value, label }: { value: string; label: string }) {
-  return (
-    <div>
-      <div className="text-4xl font-bold text-primary">{value}</div>
-      <div className="text-muted-foreground mt-1">{label}</div>
     </div>
   );
 }

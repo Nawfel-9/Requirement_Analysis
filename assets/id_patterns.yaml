@@ -22,7 +22,7 @@ patterns:
     description: "Diagnostic Requirements: DIAG-042"
     
   - name: "can_req"
-    regex: "\\b(CAN[-_ ]?\\d+)\\b"
+    regex: "\\b(CAN[-_]\\d+)\\b"  # no space: "can 3" is ordinary text
     description: "CAN Requirements: CAN-123"
     
   # ============ GENERAL STANDARDS ============
@@ -44,7 +44,8 @@ patterns:
     description: "User Stories: USER-123, STORY-456, US-789"
     
   - name: "jira_ticket"
-    regex: "\\b([A-Z]{2,10}[-_]\\d+)\\b"
+    # Names of standards and algorithms are not requirements
+    regex: "\\b(?!(?:AES|UTF|SHA|RSA|TLS|SSL|CRC|RFC|USB|IEC|IEEE|EN)[-_])([A-Z]{2,10}[-_]\\d+)\\b"
     description: "JIRA-style: PROJ-123, TEAM-456 (2-10 letter prefix)"
     
   # ============ ISO STANDARDS ============
@@ -54,8 +55,8 @@ patterns:
     
   # ============ SECTION NUMBERS ============
   - name: "section_id"
-    regex: "\\b(\\d+(?:\\.\\d+){1,4})\\b"
-    description: "Section numbers: 3.1.1, 4.2.3.1 (2-5 levels)"
+    regex: "^\\s*(\\d+(?:\\.\\d+){1,4})(?:\\s+(?=(?-i:[A-Z]))|\\s*$)"
+    description: "Section numbers at the start of a line: 3.1.1 The system (2-5 levels)"
     
   # ============ BRACKETED IDS ============
   - name: "bracketed_req"

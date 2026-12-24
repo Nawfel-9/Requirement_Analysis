@@ -2,7 +2,7 @@
 
 > **Audience**: Engineers onboarding to the project, researchers reviewing correctness and traceability, maintainers debugging RAG accuracy issues.  
 > **Scope**: System-level explanation of data flow, database constraints, retrieval mechanics, and traceability guarantees.  
-> **Complementary to**: [README.md](../README.md) — see README for setup instructions, environment variables, and API endpoint reference.
+> **Complementary to**: [README.md](../README.md), which covers setup.
 
 ---
 
@@ -133,7 +133,9 @@ The requirement ID (`req_id`) is the **primary traceability anchor** in this sys
 - Automotive: `FSR-001`, `SYS-REQ-001`, `HMI-042`, `DIAG-123`
 - General: `REQ-001`, `SPEC-001`, `FR-001`, `NFR-002`
 - Agile: `US-123`, `STORY-456`, `PROJ-789` (JIRA-style)
-- Section numbers: `3.1.1`, `4.2.3.1`
+- Section numbers at the start of a line: `3.1.1`, `4.2.3.1`
+
+An ID mentioned in the middle of a sentence ("as stated in REQ-001") also starts a new requirement, with a suffix (`REQ-001-1`).
 
 ### 2.4 Guarantees and Assumptions
 
@@ -640,7 +642,8 @@ The system prioritizes determinism for reproducibility, with LLM fallback for co
 2. **Multi-page requirements**: Requirements spanning page breaks may be split
 3. **Image-based PDFs**: No OCR; scanned documents will yield empty results
 4. **Non-English content**: Patterns and lexicons are English-focused
-5. **LLM rate limits**: Multiple API keys with round-robin, but still subject to provider limits
+5. **Cross-references**: A sentence that mentions another requirement ID is taken for a new requirement
+6. **LLM rate limits**: Multiple API keys with round-robin, but still subject to provider limits
 
 ---
 

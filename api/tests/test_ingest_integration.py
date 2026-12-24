@@ -1,109 +1,72 @@
 # api/tests/test_ingest_integration.py
 """
-Integration tests for the ingest router (database-backed).
+Integration tests for the ingest router: upload, detection, storage, embeddings.
 """
 import pytest
-from io import BytesIO
-from httpx import AsyncClient
+from sqlalchemy import func, select
 
-@pytest.mark.asyncio
-async def test_ingest_pdf_requires_auth(client: AsyncClient):
-    """Test that ingest endpoint requires authentication."""
-    # Create a simple PDF-like file
-    pdf_content = b"%PDF-1.4\n1 0 obj\n<<\n/Type /Catalog\n>>\nendobj\n"
-    files = {"file": ("test.pdf", BytesIO(pdf_content), "application/pdf")}
-    
-    response = await client.post("/ingest", files=files)
-    assert response.status_code == 401  # Unauthorized without token
+from app.models import Conversation, Embedding, IngestionRun, Requirement
+
+SPEC = b"""Braking system
+REQ-001: The system shall stop the vehicle.
+This applies in every weather.
+REQ-002: The system should log all actions.
+"""
 
 
-@pytest.mark.asyncio
-async def test_ingest_pdf_with_auth(client: AsyncClient, auth_headers: dict, mock_user: dict):
-    """Test PDF ingestion with authentication."""
-    # Create a simple test file with requirement-like content
-    files = {
-        "file": (
-            "requirements.txt",
-            BytesIO(b"REQ-001: The system shall authenticate users.\nREQ-002: The system should log all actions."),
-            "text/plain"
-        )
-    }
-    
-    response = await client.post("/ingest", files=files, headers=auth_headers)
-    
-    # Should succeed (201) or return validation error
-    assert response.status_code in [200, 201, 400, 422]
-    
-    if response.status_code == 200:
-        data = response.json()
-        assert "doc_name" in data
-        assert "total_reqs" in data
-        assert data["doc_name"] == "requirements.txt"
+def upload(name, content=SPEC):
+    return {"file": (name, content, "application/octet-stream")}
 
 
-@pytest.mark.asyncio
-async def test_ingest_creates_conversation(client: AsyncClient, auth_headers: dict, test_db):
-    """Test that ingestion creates a conversation."""
-    from app.models import Conversation
-    from sqlalchemy import select
-    
-    files = {
-        "file": (
-            "test.txt",
-            BytesIO(b"REQ-001: Test requirement"),
-            "text/plain"
-        )
-    }
-    
-    response = await client.post("/ingest", files=files, headers=auth_headers)
-    
-    if response.status_code == 200:
-        data = response.json()
-        conv_id = data.get("conversation_id")
-        
-        # Verify conversation exists in database
-        result = await test_db.execute(select(Conversation))
-        conversations = result.scalars().all()
-        assert len(conversations) >= 1
+async def test_ingest_requires_auth(client):
+    response = await client.post("/ingest", files=upload("spec.txt"))
+    assert response.status_code == 401
 
 
-@pytest.mark.asyncio
-async def test_ingest_unsupported_file_type(client: AsyncClient, auth_headers: dict):
-    """Test rejection of unsupported file types."""
-    files = {
-        "file": (
-            "test.exe",
-            BytesIO(b"binary content"),
-            "application/x-msdownload"
-        )
-    }
-    
-    response = await client.post("/ingest", files=files, headers=auth_headers)
-    assert response.status_code in [400, 422]
+async def test_ingest_stores_requirements(client, auth_headers, test_db):
+    response = await client.post("/ingest", files=upload("spec.txt"), headers=auth_headers)
+    assert response.status_code == 202
+
+    conversation = (await test_db.execute(select(Conversation))).scalar_one()
+    assert str(conversation.id) == response.json()["conversation_id"]
+    assert conversation.title == "spec"
+    await test_db.refresh(conversation)
+    assert conversation.ready is True
+
+    found = {r.req_id: r for r in (await test_db.execute(select(Requirement))).scalars()}
+    assert set(found) == {"REQ-001", "REQ-002"}
+    assert found["REQ-001"].text.endswith("This applies in every weather.")
+    assert [found["REQ-001"].priority, found["REQ-002"].priority] == ["must", "should"]
+    assert [a["value"] for a in found["REQ-001"].anchors] == [2, 3]
+    assert await test_db.scalar(select(func.count()).select_from(Embedding)) == 2
+    assert (await test_db.execute(select(IngestionRun))).scalar_one().status == "success"
 
 
-@pytest.mark.asyncio  
-async def test_ingest_with_conversation_id(client: AsyncClient, auth_headers: dict, test_db):
-    """Test ingestion with existing conversation ID."""
-    from app.models import Conversation
-    from uuid import uuid4
-    
-    # Create a conversation first
-    conv = Conversation(user_id=uuid4(), title="Test Conv", ready=False)
-    test_db.add(conv)
-    await test_db.commit()
-    await test_db.refresh(conv)
-    
-    headers = {**auth_headers, "x-conversation-id": str(conv.id)}
-    files = {
-        "file": (
-            "req.txt",
-            BytesIO(b"REQ-001: Test"),
-            "text/plain"
-        )
-    }
-    
-    response = await client.post("/ingest", files=files, headers=headers)
-    
-    # Should use existing conversation or create new one
-    assert response.status_code in [200, 201, 404]
+async def test_ingest_uses_existing_conversation(client, auth_headers, test_db, test_conversation):
+    headers = {**auth_headers, "x-conversation-id": str(test_conversation.id)}
+    response = await client.post("/ingest", files=upload("spec.md"), headers=headers)
+    assert response.json()["conversation_id"] == str(test_conversation.id)
+    assert await test_db.scalar(select(func.count()).select_from(Conversation)) == 1
+
+
+async def test_ingest_rejects_unsupported_file(client, auth_headers, test_db):
+    response = await client.post("/ingest", files=upload("test.exe"), headers=auth_headers)
+    assert response.status_code == 400
+    assert await test_db.scalar(select(func.count()).select_from(Conversation)) == 0
+
+
+async def test_ingest_failure_is_recorded(client, auth_headers, test_db):
+    """A damaged file must not leave the conversation waiting forever."""
+    response = await client.post("/ingest", files=upload("broken.pdf", b"not a pdf"), headers=auth_headers)
+    assert response.status_code == 202
+    conversation = (await test_db.execute(select(Conversation))).scalar_one()
+    await test_db.refresh(conversation)
+    assert conversation.ready is True
+    run = (await test_db.execute(select(IngestionRun))).scalar_one()
+    assert run.status == "failed" and run.error_message
+
+
+async def test_uploaded_file_name_is_not_used_as_a_path(client, auth_headers, tmp_path):
+    response = await client.post("/ingest", files=upload("../../escape.txt"), headers=auth_headers)
+    assert response.status_code == 202
+    assert [p.name for p in tmp_path.rglob("*")] == ["ingest_temp"]  # and the copy is removed

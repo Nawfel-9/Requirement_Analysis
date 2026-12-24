@@ -4,7 +4,7 @@ SQLAlchemy ORM models for Supabase PostgreSQL database.
 """
 from sqlalchemy import (
     Column, Text, Integer, BigInteger, Boolean, TIMESTAMP, 
-    ForeignKey, ARRAY, Index, UniqueConstraint, CheckConstraint, Uuid, JSON
+    ForeignKey, ARRAY, Numeric, Index, UniqueConstraint, CheckConstraint, Uuid, JSON
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
@@ -18,6 +18,9 @@ from .database import Base
 
 # JSON: Use JSONB on Postgres, generic JSON on others (SQLite)
 JSON_TYPE = JSON().with_variant(JSONB, "postgresql")
+
+# Text list: native ARRAY on Postgres, JSON on SQLite (used by the tests)
+TEXT_LIST = ARRAY(Text).with_variant(JSON(), "sqlite")
 
 # UUID: Use native UUID on Postgres, CHAR(32)/Standard Uuid on others
 # SQLAlchemy 2.0 'Uuid' type handles this automatically (native on PG, CHAR on SQLite)
@@ -96,7 +99,7 @@ class Requirement(Base):
     title = Column(Text, nullable=True)
     text = Column(Text, nullable=False)
     rtype_primary = Column(Text, nullable=False, default="other", index=True)
-    rtypes = Column(ARRAY(Text), default=[])
+    rtypes = Column(TEXT_LIST, default=[])
     priority = Column(Text, nullable=False, default="unspecified")
     anchors = Column(JSON_TYPE, nullable=False, default=[])
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
@@ -152,7 +155,7 @@ class TestCase(Base):
     test_id = Column(Text, nullable=False, index=True)
     title = Column(Text, nullable=False)
     priority = Column(Text, nullable=False, default="unspecified")
-    rtypes = Column(ARRAY(Text), default=[])
+    rtypes = Column(TEXT_LIST, default=[])
     steps = Column(JSON_TYPE, nullable=False, default=[])
     expected = Column(Text, nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
@@ -213,7 +216,7 @@ class IngestionRun(Base):
     document_id = Column(Uuid(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
     mlflow_run_id = Column(Text, nullable=True, index=True)
     requirements_extracted = Column(Integer, nullable=False, default=0)
-    elapsed_sec = Column(Integer, nullable=True)
+    elapsed_sec = Column(Numeric(10, 3), nullable=True)
     status = Column(Text, nullable=False, default="success")
     error_message = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())

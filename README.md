@@ -1,198 +1,92 @@
-# Requirements Engineering Platform
+# ReqAI
 
-A local-first AI platform that ingests requirements specification documents, indexes them using vector embeddings, enables semantic Q&A, and generates test cases with full traceability.
+Extracts requirements from documents, answers questions about them with citations, and generates test cases linked to each requirement.
 
-> **For detailed technical documentation** on how the RAG backend works (data flow, database schema, retrieval mechanics, and traceability guarantees), see **[docs/rag-backend.md](docs/rag-backend.md)**.
-
-## Features
-
-- **Document Ingestion**: Upload PDF/DOCX/TXT/MD files to extract requirements automatically
-- **Smart ID Detection**: Configurable regex patterns + LLM fallback for requirement ID extraction
-- **Semantic Search**: RAG-based Q&A using pgvector similarity search with LLM re-ranking
-- **Multi-Domain Classification**: Keyword lexicon or LLM-based requirement categorization
-- **Test Case Generation**: LLM-powered test creation with domain-specific guidance
-- **Interactive Review**: Approve/reject/edit workflow for test cases with versioning
-- **Traceability**: Full REQ → TEST mapping with CSV export capabilities
-
-## Architecture
-
-```
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│   Next.js UI    │────▶│  FastAPI API    │────▶│    Supabase     │
-│   (MakerKit)    │     │   (RAG Engine)  │     │  (PostgreSQL +  │
-└─────────────────┘     └────────┬────────┘     │    pgvector)    │
-                                 │              └─────────────────┘
-                                 ▼
-                        ┌─────────────────┐
-                        │   Mistral AI    │
-                        │  (Embeddings &  │
-                        │   Generation)   │
-                        └─────────────────┘
+```mermaid
+flowchart LR
+    A[PDF, DOCX,<br>TXT, MD] --> B[Find requirements<br>and their IDs]
+    B --> C[Classify and<br>store with source]
+    C --> D[Search by meaning]
+    D --> E[Answer that<br>cites the IDs]
+    C --> F[Test cases<br>to review]
+    F --> G[CSV export and<br>coverage]
 ```
 
-## Tech Stack
+| Step | How it works |
+|---|---|
+| Find | Patterns recognize IDs such as `REQ-001`, `FSR-1.2` or `3.1.1`. Sentences with *shall*, *should*, *must* or *may* are kept when the document has no IDs. If nothing is found, a language model looks for the pattern. |
+| Classify | Keywords sort requirements into 12 automotive types, such as functional safety or diagnostics. Others are functional. |
+| Answer | The question is compared with every requirement (pgvector), a model ranks the results, and the answer cites the IDs. |
+| Test | A model writes test cases. If it fails, templates are used. Each one is approved, edited or rejected by a person. |
 
-| Layer | Technology |
-|-------|------------|
-| **Backend** | FastAPI, SQLAlchemy 2.0, asyncpg, Pydantic |
-| **Database** | Supabase PostgreSQL with pgvector (HNSW index) |
-| **LLM** | Mistral AI (`mistral-embed` + `mistral-small-latest`) |
-| **Frontend** | Next.js 15 (App Router), MakerKit, TailwindCSS |
-| **Auth** | Supabase Auth with JWT validation |
+Every requirement keeps the page, paragraph or line where it was found.
 
-## Documentation
+**Your documents leave your computer.** Their text is sent to Mistral AI and stored in your Supabase database. Do not upload confidential documents without permission.
 
-| Document | Description |
-|----------|-------------|
-| **[README.md](README.md)** (this file) | Setup, configuration, and quick start guide |
-| **[RAG/Backend](docs/rag-backend.md)** | RAG pipeline architecture, database schema, retrieval mechanics |
-| **[Report](docs/report.pdf)** | Technical report for the Requirements Engineering Platform |
-## Quick Start
+## Quick start
 
-### Prerequisites
+You need Python 3.11, Node.js 18.18 or newer, pnpm, a [Supabase](https://supabase.com) project and a [Mistral AI](https://console.mistral.ai) key.
 
-- Python 3.11+
-- Node.js 18+ and pnpm
-- Supabase account (cloud)
-- Mistral AI API key
+1. **Database.** In the SQL editor of Supabase, run the three files of `api/migrations/` in order.
 
-### Backend Setup
+2. **API**, on port 8000:
 
-```bash
-# Create and activate environment
-cd api
-python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure environment
-cp ../.env.example ../.env
-# Edit .env with your credentials
-
-# Run API
-uvicorn app.main:app --reload --port 8000
-```
-
-### Frontend Setup
-
-```bash
-cd makerkit-ui
-
-# Install dependencies
-pnpm install
-
-# Configure environment
-cp apps/web/.env.example apps/web/.env.local
-# Edit .env.local with your Supabase credentials
-
-# Run development server
-pnpm dev
-```
-
-### Database Setup
-
-1. Create a Supabase project at [supabase.com](https://supabase.com)
-2. Enable the `vector` extension in SQL Editor:
-   ```sql
-   CREATE EXTENSION IF NOT EXISTS vector;
+   ```bash
+   git clone https://github.com/Nawfel-9/Requirement_Analysis
+   cd Requirement_Analysis
+   cp .env.example .env            # then fill in the Mistral and Supabase values
+   cd api
+   python -m venv venv
+   source venv/bin/activate        # Windows: venv\Scripts\activate
+   pip install -r requirements.txt
+   uvicorn app.main:app --port 8000
    ```
-3. Run migrations from `api/migrations/` in order
 
-## Environment Variables
+   Or, with Docker: `docker compose up api`.
 
-### Backend (.env)
+3. **Website**, on port 3000:
 
-```bash
-# Mistral AI
-MISTRAL_API_KEY=your_api_key
-MISTRAL_MODEL=mistral-small-latest
+   ```bash
+   cd makerkit-ui
+   pnpm install
+   cp apps/web/.env.example apps/web/.env.local   # then fill in the Supabase values
+   pnpm dev
+   ```
 
-# Supabase
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_JWT_SECRET=your_jwt_secret
-SUPABASE_DB_HOST=db.your-project.supabase.co
-SUPABASE_DB_PORT=5432
-SUPABASE_DB_NAME=postgres
-SUPABASE_DB_USER=postgres
-SUPABASE_DB_PASSWORD=your_password
-
-# Optional
-ENABLE_MLFLOW=false
-CORS_ORIGINS=http://localhost:3000
-```
-
-### Frontend (apps/web/.env.local)
-
-```bash
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
-```
-
-## Project Structure
-
-```
-.
-├── api/                    # FastAPI backend
-│   ├── app/
-│   │   ├── routers/       # API endpoints
-│   │   ├── parsers/       # Document parsing
-│   │   ├── models.py      # SQLAlchemy ORM
-│   │   └── main.py        # App entrypoint
-│   ├── migrations/        # SQL migrations
-│   └── tests/             # Integration tests
-├── assets/                 # Configuration files
-│   ├── automotive_types.yaml
-│   └── id_patterns.yaml
-├── makerkit-ui/           # Next.js frontend
-│   ├── apps/web/          # Main web application
-│   └── packages/          # Shared packages
-└── docker-compose.yml     # Docker services
-```
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/ingest` | POST | Upload and process documents (async) |
-| `/index` | POST | Build/rebuild vector embeddings |
-| `/qa` | POST | Semantic Q&A with streaming (SSE) |
-| `/qa/requirements` | GET | List all requirements for a conversation |
-| `/tests` | GET/POST/PUT/DELETE | Test case CRUD operations |
-| `/generate-tests` | POST | Generate test cases from requirements |
-| `/generate-tests/coverage` | GET | Get test coverage report |
-| `/conversations` | GET/POST/DELETE | Conversation management |
-| `/health` | GET | Health check with DB status |
-| `/config` | GET | Non-sensitive configuration |
-
-> For detailed explanation of how these endpoints interact with the RAG pipeline, see [docs/rag-backend.md](docs/rag-backend.md).
-
-## Configuration Files
-
-| File | Purpose |
-|------|---------|
-| `assets/id_patterns.yaml` | Regex patterns for requirement ID detection |
-| `assets/automotive_types.yaml` | Keyword lexicon for requirement classification |
-
-## Running Tests
+## Tests
 
 ```bash
 cd api
-pytest tests/ -v
+pytest
 ```
 
-## Docker Deployment
+The tests need no key and no network: a small stand-in replaces the language model. Search by meaning needs PostgreSQL with pgvector. To test it too, set `TEST_DATABASE_URL` to an **empty** database, because the tests erase its content:
 
 ```bash
-docker-compose up -d
+TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost/empty_db pytest
 ```
 
-## Further Reading
+## Limits
 
-- **[RAG Backend Architecture](docs/rag-backend.md)**: Deep dive into the ingestion pipeline, database schema, vector search mechanics, and traceability guarantees
+- The quality of the answers and of the generated tests has not been measured.
+- A sentence that mentions another ID ("as stated in REQ-001") is taken for a new requirement.
+- Scanned PDFs are not read, and complex tables may be read badly.
+- The patterns and keywords are in English. They can be changed in `assets/`.
 
-## Author
+## Structure
 
-EL KHAMKHOUMI Naoufal
+| Path | Content |
+|---|---|
+| `api/app/routers/` | import, search, answers, test cases |
+| `api/migrations/` | database schema |
+| `assets/` | ID patterns and keywords |
+| `makerkit-ui/apps/web/` | website (Next.js) |
+| `docs/` | [technical notes](docs/rag-backend.md) and [report in French](docs/report.pdf) |
+
+The API describes its own endpoints at `http://localhost:8000/docs`.
+
+## Credits
+
+Written by [Naoufal El Khamkhoumi](https://github.com/Nawfel-9) ([naoufal.elkhamkhoumi@gmail.com](mailto:naoufal.elkhamkhoumi@gmail.com)), supervised by Prof. I. Hassani and Prof. T. Masrour.
+
+The website is built on [MakerKit Lite](https://github.com/makerkit/nextjs-saas-starter-kit-lite), under the [MIT license](makerkit-ui/LICENSE).

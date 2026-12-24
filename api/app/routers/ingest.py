@@ -220,6 +220,11 @@ def load_id_patterns() -> List[re.Pattern]:
     return patterns
 
 
+def _looks_like_requirement(text: str) -> bool:
+    """A sentence with shall, should, must or may, long enough to state something."""
+    return bool(MODAL.search(text)) and len(text) > 30
+
+
 def _detect_requirements_regex(chunks: List[dict], extra_patterns: List[re.Pattern] = None) -> List[dict]:
     """
     Detect requirements from chunks using regex patterns.
@@ -291,7 +296,7 @@ def _detect_requirements_regex(chunks: List[dict], extra_patterns: List[re.Patte
                 "anchors": [anchor],
                 "priority": priority,
             }
-        elif current_req:
+        elif current_req and not (current_req.get("auto") and _looks_like_requirement(text)):
             # Continuation of current requirement - append text
             current_req["text"] += " " + text
             if anchor not in current_req["anchors"]:
@@ -305,9 +310,10 @@ def _detect_requirements_regex(chunks: List[dict], extra_patterns: List[re.Patte
                 elif MAY.search(text):
                     current_req["priority"] = "may"
         else:
-            # No current requirement and no ID found
-            # Check if this looks like a requirement (contains modal verb)
-            if MODAL.search(text) and len(text) > 30:
+            # No ID found, and nothing with an ID to continue
+            if _looks_like_requirement(text):
+                if current_req:
+                    requirements.append(current_req)
                 # Create auto-generated requirement
                 auto_id = f"AUTO-{auto_id_counter:04d}"
                 auto_id_counter += 1
@@ -322,6 +328,7 @@ def _detect_requirements_regex(chunks: List[dict], extra_patterns: List[re.Patte
                 
                 current_req = {
                     "id": auto_id,
+                    "auto": True,
                     "title": auto_id,
                     "text": text,
                     "anchors": [anchor],
@@ -664,6 +671,9 @@ async def detect_requirements(chunks, use_llm: bool = False):
     
     # Classification (with LLM fallback)
     lexicon_path = Path(config.storage_dir) / config.lexicon_file
+    if not lexicon_path.exists():
+        # Fallback to assets directory, as for the ID patterns
+        lexicon_path = Path(__file__).parent.parent.parent.parent / "assets" / config.lexicon_file
     lexicon = load_type_lexicon(lexicon_path)
     
     # Use LLM classification if lexicon is empty or unavailable
@@ -801,10 +811,19 @@ async def run_background_ingestion(file_path: Path, conversation_id: UUID, file_
             print(f"❌ BACKGROUND TASK ERROR: {e}")
             import traceback
             traceback.print_exc()
-            # Try to mark conversation as ready (so UI doesn't spin forever) but maybe with error?
-            # Or leave it as not ready? 
-            # Ideally we'd have a 'failed' status on conversation, but 'ready' is boolean.
-            # Let's clean up temp file anyway
+            # Record the failure and mark the conversation ready, so the UI stops waiting
+            await db.rollback()
+            result = await db.execute(select(Conversation).where(Conversation.id == conversation_id))
+            conversation = result.scalar_one_or_none()
+            if conversation:
+                conversation.ready = True
+                db.add(IngestionRun(
+                    conversation_id=conversation_id,
+                    status="failed",
+                    error_message=str(e)[:500],
+                    meta={"file_name": file_name, "file_hash": file_hash}
+                ))
+                await db.commit()
         finally:
             try:
                 file_path.unlink()
@@ -827,6 +846,8 @@ async def ingest(
     try:
         if not file.filename:
             raise HTTPException(status_code=400, detail="Uploaded file is missing a filename.")
+        # Reject unsupported types now: the background task cannot answer the user
+        get_extractor(Path(file.filename).suffix)
 
         # Get or create conversation (Synchronous DB part)
         user_id = UUID(user["user_id"])
@@ -858,7 +879,7 @@ async def ingest(
         tmp_dir = Path(config.storage_dir) / "ingest_temp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         # Unique filename to avoid collisions
-        safe_name = f"{uuid.uuid4()}_{file.filename}" if 'uuid' in locals() else f"{int(time.time())}_{file.filename}"
+        safe_name = f"{uuid.uuid4()}{Path(file.filename).suffix.lower()}"
         saved_path = tmp_dir / safe_name
         
         hasher = hashlib.sha256()

@@ -406,8 +406,8 @@ async def qa(
              return
 
         # 2. Build Prompt
-        context = "\\n\\n".join([
-            f"[{r['req_id']}] (Type: {r['rtype_primary']}, Priority: {r['priority']})\\n{r['text']}"
+        context = "\n\n".join([
+            f"[{r['req_id']}] (Type: {r['rtype_primary']}, Priority: {r['priority']})\n{r['text']}"
             for r in ranked
         ])
         
@@ -419,24 +419,24 @@ async def qa(
                 label = "USER" if role == "user" else "ASSISTANT"
                 formatted.append(f"{label}: {turn.content.strip()}")
             if formatted:
-                history_block = "Previous conversation:\\n" + "\\n".join(formatted) + "\\n\\n"
+                history_block = "Previous conversation:\n" + "\n".join(formatted) + "\n\n"
         
         prompt = (
             "You are an expert assistant answering questions about a requirements document. "
-            "Use ONLY the context below; do not invent facts.\\n\\n"
+            "Use ONLY the context below; do not invent facts.\n\n"
             f"{history_block}"
-            f"CONTEXT (retrieved requirements):\\n{context}\\n\\n"
-            f"QUESTION: {body.query}\\n\\n"
-            "INSTRUCTIONS:\\n"
-            "1. First, briefly assess if the context contains information to answer the question.\\n"
-            "2. If the context fully answers the question, provide a confident answer starting with 'Based on the requirements...'.\\n"
-            "3. If the context is partially relevant, state 'The available requirements provide partial information...' then give your best answer.\\n"
-            "4. If the context does not contain relevant information, clearly state 'The retrieved requirements do not contain information about this topic.'\\n"
-            "5. Always cite requirement IDs (e.g., [REQ-001]) inline when referencing specific requirements.\\n\\n"
+            f"CONTEXT (retrieved requirements):\n{context}\n\n"
+            f"QUESTION: {body.query}\n\n"
+            "INSTRUCTIONS:\n"
+            "1. First, briefly assess if the context contains information to answer the question.\n"
+            "2. If the context fully answers the question, provide a confident answer starting with 'Based on the requirements...'.\n"
+            "3. If the context is partially relevant, state 'The available requirements provide partial information...' then give your best answer.\n"
+            "4. If the context does not contain relevant information, clearly state 'The retrieved requirements do not contain information about this topic.'\n"
+            "5. Always cite requirement IDs (e.g., [REQ-001]) inline when referencing specific requirements.\n\n"
             "Answer:"
         )
 
-        # 3. Stream from LLM (Gemini)
+        # 3. Stream from LLM
         try:
             llm = get_llm_client()
             

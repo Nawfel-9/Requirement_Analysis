@@ -5,7 +5,11 @@ Integration tests for the QA router (vector search + chat).
 import pytest
 import json
 from httpx import AsyncClient
-from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.models import ChatMessage, Conversation, Requirement
+from .conftest import needs_postgres
 
 @pytest.mark.asyncio
 async def test_qa_requires_auth(client: AsyncClient):
@@ -25,104 +29,49 @@ async def test_qa_requires_conversation_id(client: AsyncClient, auth_headers: di
     assert response.status_code == 400
 
 
-@pytest.mark.asyncio
-async def test_qa_streaming_flow(client: AsyncClient, auth_headers: dict, test_db, mock_user):
-    """Test QA streaming flow with conversation."""
-    from app.models import Conversation
-    from uuid import UUID
-    
-    conv = Conversation(user_id=UUID(mock_user["user_id"]), title="Test", ready=False)
-    test_db.add(conv)
+async def ask(client, headers, **body):
+    """Ask a question and return the events of the stream."""
+    response = await client.post("/qa", json=body, headers=headers)
+    assert response.status_code == 200
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+@pytest.fixture
+async def headers(test_db, test_conversation, auth_headers):
+    """A conversation with three requirements, without embeddings."""
+    for req_id, text in [
+        ("REQ-001", "The system shall require a password at login."),
+        ("REQ-002", "The brakes shall stop the vehicle on wet roads."),
+        ("REQ-003", "The display should show the battery level."),
+    ]:
+        test_db.add(Requirement(conversation_id=test_conversation.id, req_id=req_id, text=text))
     await test_db.commit()
-    await test_db.refresh(conv)
-    
-    headers = {**auth_headers, "x-conversation-id": str(conv.id)}
-    
-    async with client.stream(
-        "POST",
-        "/qa",
-        json={"query": "What is the authentication requirement?", "use_llm": False},
-        headers=headers
-    ) as response:
-        assert response.status_code == 200
-        # assert "text/event-stream" in response.headers["content-type"]
-        
-        events = []
-        async for line in response.aiter_lines():
-            # Handle potential multiple events in one chunk or missing newlines
-            # In testing with ASGITransport, chunks might arrive concatenated
-            parts = line.strip().split("\n\n")
-            for part in parts:
-                if part.startswith("data: "):
-                    try:
-                        data = json.loads(part[6:])
-                        events.append(data)
-                    except Exception:
-                        pass
-        
-        # Verify we got citations event
-        assert any(e["type"] == "citations" for e in events)
-        # Verify we got done event
-        assert any(e["type"] == "done" for e in events)
+    return {**auth_headers, "x-conversation-id": str(test_conversation.id)}
 
 
-@pytest.mark.asyncio
-async def test_qa_stores_chat_history(client: AsyncClient, auth_headers: dict, test_db, mock_user):
-    """Test that QA stores messages in chat history."""
-    from app.models import Conversation, ChatMessage
-    from sqlalchemy import select
-    
-    conv = Conversation(user_id=mock_user["user_id"], title="Test", ready=False)
-    test_db.add(conv)
-    await test_db.commit()
-    await test_db.refresh(conv)
-    
-    headers = {**auth_headers, "x-conversation-id": str(conv.id)}
-    
-    # helper to consume stream
-    async with client.stream(
-        "POST",
-        "/qa",
-        json={"query": "Test query", "use_llm": False},
-        headers=headers
-    ) as response:
-        async for _ in response.aiter_lines():
-            pass
-
-    # Check if chat messages were stored
-    result = await test_db.execute(
-        select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
-    )
-    messages = result.scalars().all()
-    
-    # Should have user message and assistant response
-    assert len(messages) >= 2
+async def test_qa_without_llm_returns_citations_only(client, headers):
+    events = await ask(client, headers, query="password login", use_llm=False)
+    assert [e["type"] for e in events] == ["citations", "done"]
+    assert [c["req_id"] for c in events[0]["citations"]] == ["REQ-001"]
 
 
-@pytest.mark.asyncio
-async def test_qa_with_history(client: AsyncClient, auth_headers: dict, test_db, mock_user):
-    """Test QA with conversation history."""
-    from app.models import Conversation
-    
-    conv = Conversation(user_id=mock_user["user_id"], title="Test", ready=False)
-    test_db.add(conv)
-    await test_db.commit()
-    await test_db.refresh(conv)
-    
-    headers = {**auth_headers, "x-conversation-id": str(conv.id)}
-    
-    async with client.stream(
-        "POST",
-        "/qa",
-        json={
-            "query": "Follow-up question",
-            "use_llm": False,
-            "history": [
-                {"role": "user", "content": "Previous question"},
-                {"role": "assistant", "content": "Previous answer"}
-            ]
-        },
-        headers=headers
-    ) as response:
-        assert response.status_code == 200
+async def test_qa_streams_the_answer_and_stores_it(client, headers, test_db):
+    events = await ask(client, headers, query="password login")
+    assert [e["type"] for e in events] == ["citations", "chunk", "chunk", "chunk", "done"]
+    answer = "".join(e["token"] for e in events if e["type"] == "chunk")
+    messages = (await test_db.execute(select(ChatMessage))).scalars().all()
+    assert {m.role: m.content for m in messages} == {"user": "password login", "assistant": answer}
 
+
+async def test_qa_sends_history_to_the_model(client, headers, fake_llm):
+    await ask(client, headers, query="password login", history=[{"role": "user", "content": "Earlier question"}])
+    assert "USER: Earlier question\n" in fake_llm.prompts[-1]
+    assert "\\n" not in fake_llm.prompts[-1]  # real line breaks, not the two characters
+
+
+@needs_postgres
+async def test_qa_vector_search_ranks_by_meaning(client, headers):
+    await client.post("/index", json={"mode": "rebuild"}, headers=headers)
+    events = await ask(client, headers, query="how do brakes behave on wet roads", use_llm=False)
+    assert events[0]["citations"][0]["req_id"] == "REQ-002"
+    assert len(events[0]["citations"]) == 3
