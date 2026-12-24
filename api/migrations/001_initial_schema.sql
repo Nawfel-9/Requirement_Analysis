@@ -3,7 +3,6 @@
 -- Purpose: Migrate from file-based JSONL to proper relational storage
 
 -- Enable required extensions
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "vector";
 
 -- ============================================
@@ -11,7 +10,7 @@ CREATE EXTENSION IF NOT EXISTS "vector";
 -- Purpose: Track user conversations/sessions for requirements analysis
 -- ============================================
 CREATE TABLE conversations (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     title TEXT NOT NULL DEFAULT 'Conversation',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -28,7 +27,7 @@ CREATE INDEX idx_conversations_created_at ON conversations(created_at DESC);
 -- Purpose: Track uploaded PDF/DOCX files
 -- ============================================
 CREATE TABLE documents (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     file_name TEXT NOT NULL,
     file_size_bytes BIGINT NOT NULL,
@@ -47,7 +46,7 @@ CREATE INDEX idx_documents_file_hash ON documents(file_hash);
 -- Purpose: Store extracted requirements from documents
 -- ============================================
 CREATE TABLE requirements (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     document_id UUID REFERENCES documents(id) ON DELETE SET NULL,
     req_id TEXT NOT NULL, -- e.g., 'REQ-001', 'AUTO-0001'
@@ -72,7 +71,7 @@ CREATE INDEX idx_requirements_text_gin ON requirements USING gin(to_tsvector('en
 -- Purpose: Store vector embeddings for semantic search
 -- ============================================
 CREATE TABLE embeddings (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     requirement_id UUID NOT NULL REFERENCES requirements(id) ON DELETE CASCADE,
     model_name TEXT NOT NULL, -- e.g., 'nomic-embed-text'
@@ -91,7 +90,7 @@ CREATE INDEX idx_embeddings_vector ON embeddings USING hnsw (embedding vector_co
 -- Purpose: Store generated test cases from requirements
 -- ============================================
 CREATE TABLE test_cases (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     requirement_id UUID NOT NULL REFERENCES requirements(id) ON DELETE CASCADE,
     test_id TEXT NOT NULL, -- e.g., 'TEST-001-01'
@@ -114,7 +113,7 @@ CREATE INDEX idx_test_cases_test_id ON test_cases(test_id);
 -- Purpose: Store Q&A chat history
 -- ============================================
 CREATE TABLE chat_messages (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
@@ -131,7 +130,7 @@ CREATE INDEX idx_chat_messages_created_at ON chat_messages(created_at);
 -- Purpose: Track ingestion pipeline runs (MLflow metadata)
 -- ============================================
 CREATE TABLE ingestion_runs (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     document_id UUID REFERENCES documents(id) ON DELETE SET NULL,
     mlflow_run_id TEXT,
