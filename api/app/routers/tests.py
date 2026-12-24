@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from typing import List, Dict, Optional, Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from datetime import datetime, timezone
 import io, csv
 
 from ..database import get_db
@@ -19,6 +20,10 @@ router = APIRouter(prefix="/tests", tags=["tests"])
 
 # Keep backward compatibility with old /generate-tests endpoint
 generate_router = APIRouter(prefix="/generate-tests", tags=["tests"])
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
 
 def _owned_by(user: dict):
     """Condition: the test case is in a conversation of this user."""
@@ -1049,9 +1054,8 @@ async def approve_test_case(
         raise HTTPException(status_code=404, detail="Test case not found")
     
     test.status = "approved"
-    test.meta = test.meta or {}
-    test.meta["approved_by"] = user["user_id"]
-    test.meta["approved_at"] = str(db.bind.dialect.server_version_info)  # Timestamp placeholder
+    # A new dict: SQLAlchemy does not notice changes made inside the old one
+    test.meta = {**(test.meta or {}), "approved_by": user["user_id"], "approved_at": _now()}
     
     await db.commit()
     
@@ -1085,8 +1089,7 @@ async def reject_test_case(
         raise HTTPException(status_code=404, detail="Test case not found")
     
     test.status = "rejected"
-    test.meta = test.meta or {}
-    test.meta["rejected_by"] = user["user_id"]
+    test.meta = {**(test.meta or {}), "rejected_by": user["user_id"], "rejected_at": _now()}
     
     await db.commit()
     

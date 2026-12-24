@@ -1,0 +1,35 @@
+---
+title: Du document aux exigences
+description: Comment les exigences sont trouvées, triées et reliées à leur source.
+---
+import Detection from '../../../../components/figures/Detection.astro';
+
+Le programme accepte les fichiers PDF, Word, texte et Markdown. Il les lit ligne par ligne et retient la page, le paragraphe ou la ligne de chaque morceau de texte.
+
+## Trouver les exigences
+
+La plupart des documents techniques numérotent leurs exigences. Le programme cherche les formes habituelles : `REQ-001`, `FSR-1.2`, `HMI-7`, ou un numéro de section comme `3.1.1` en début de ligne. Une ligne avec un numéro commence une exigence, et les lignes suivantes lui appartiennent.
+
+Si une ligne n'a pas de numéro, les mots anglais *shall*, *should*, *must* et *may* montrent qu'elle énonce une exigence. Elle reçoit alors un numéro comme `AUTO-0001`. Si rien n'est trouvé, un modèle de langage lit le début du document et propose un modèle de numéro.
+
+<Detection>Résultat sur un petit document d'exemple, en anglais, écrit pour ce test. Les barres de couleur regroupent les lignes d'une même exigence.</Detection>
+
+| Document d'exemple | Exigences | Trouvées | Fausses |
+|---|---|---|---|
+| Avec numéros | 6 | 6 | 2 |
+| Avec numéros de section | 4 | 4 | 0 |
+| Sans numéros | 4 | 4 | 0 |
+
+Ces documents sont courts et ont été écrits pour le projet. Ils vérifient que les règles marchent, pas à quelle fréquence de vrais documents les mettent en échec.
+
+## Les trier
+
+| Information | Comment elle est obtenue |
+|---|---|
+| Priorité | *shall* et *must* : obligatoire, *should* : recommandé, *may* : facultatif |
+| Type | mots-clés de 12 types automobiles, comme la sûreté de fonctionnement, le diagnostic ou le temps réel ; sinon fonctionnel |
+| Source | page, paragraphe ou ligne du document |
+
+Les modèles de numéros et les mots-clés sont dans deux fichiers texte : on peut adapter le programme à un autre domaine sans changer le code. Ils sont en anglais.
+
+Cette étape n'utilise aucun modèle de langage quand le document contient des numéros ou des mots comme *shall*. Le même document donne donc toujours la même liste.

@@ -1,0 +1,28 @@
+---
+title: Discussion
+description: What is proved, what is not, and what to do next.
+---
+
+## What the project shows
+
+The parts that must be exact do not need a language model: finding numbered requirements, linking tests, checking access. The model is kept for what rules cannot do, which is understanding a question and writing. This division makes the system easier to trust, because **each sentence can be traced to its source**.
+
+Measuring also proved more useful than reading the code. The search looked correct and lost most of the requirements of a large document in silence.
+
+## Limits
+
+| Limit | Effect |
+|---|---|
+| Quality of the answers and tests not measured | Unknown error rate; every result must be read |
+| Detection checked on three short documents | Real documents will contain other forms |
+| A mention of a standard or of another requirement starts a new one | False requirements to delete |
+| Search measured with random vectors | It proves that nothing is missed, not that the right meaning is found |
+| Scanned pages are not read | These documents give an empty list |
+| Patterns and keywords in English | Other languages need new files |
+
+## What to do next
+
+1. **Build a reference set**: 50 questions on a public document, with the requirements that answer them, to measure the answers.
+2. **Tell mentions from definitions.** A number at the start of a line defines a requirement; in the middle of a sentence, it usually cites one.
+3. **Protect approved tests** when tests are generated again.
+4. **Recalibrate the confidence** so that an unrelated text is close to 0.

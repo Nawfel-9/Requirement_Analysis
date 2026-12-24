@@ -1,0 +1,35 @@
+---
+title: Questions et réponses
+description: Comment une réponse est construite, et ce que vaut sa confiance.
+---
+import Search from '../../../../components/figures/Search.astro';
+import Recall from '../../../../components/figures/Recall.astro';
+import Confidence from '../../../../components/figures/Confidence.astro';
+
+Un modèle de langage n'a pas lu votre document, et celui-ci est trop long pour être envoyé avec chaque question. Le programme cherche donc d'abord les exigences utiles, et ne donne que celles-là au modèle. Cette méthode s'appelle la **génération augmentée par la recherche**, ou RAG.
+
+<Search>D'une question à une réponse. Les notes et les textes de cette figure sont un exemple.</Search>
+
+1. **Chercher.** Chaque exigence a été transformée en 1 024 nombres qui représentent son sens. La question aussi, et les exigences les plus proches sont gardées.
+2. **Juger.** Un sens proche ne suffit pas : un texte peut parler du même sujet sans répondre. Un modèle note chaque exigence de 0 à 1.
+3. **Répondre.** Une autre requête écrit la réponse à partir des meilleures, avec la consigne de citer leurs numéros et de dire quand le document ne contient pas la réponse.
+
+Les sources permettent au lecteur de vérifier la réponse. C'est nécessaire, car un modèle peut toujours se tromper.
+
+## Ne rien oublier
+
+Pour aller vite, les bases de données proposent un index approché qui ne compare la question qu'à quelques textes. Il est fait pour des millions de textes, et il était utilisé ici par défaut.
+
+<Recall>Part des 200 exigences les plus proches que la recherche renvoie, sur des vecteurs aléatoires.</Recall>
+
+Jusqu'à 500 exigences, PostgreSQL n'utilisait pas l'index et le résultat était exact. À partir de 1 000, il s'en servait, et **la plupart des exigences disparaissaient sans avertissement**. L'index regarde environ 40 textes alors que le programme en demande 200, et il compte aussi ceux des autres documents.
+
+La recherche compare maintenant toutes les exigences du document. Pour 4 000 exigences, elle prend 24 ms, bien moins que la réponse du modèle.
+
+## Lire la confiance
+
+Chaque source affiche un niveau de confiance : faible, moyen ou haut.
+
+<Confidence>Confiance calculée à partir de la seule similarité, avant d'ajouter la note du modèle.</Confidence>
+
+L'échelle est généreuse. Un texte sans aucun rapport avec la question reçoit déjà 0,62, et le niveau *moyen* commence juste au-dessus. La note du modèle compte ensuite pour 70 % de la valeur finale, ce qui corrige ce défaut quand elle fonctionne. Si cette requête échoue, il ne reste que l'échelle généreuse. **Une confiance moyenne ne prouve rien à elle seule.**

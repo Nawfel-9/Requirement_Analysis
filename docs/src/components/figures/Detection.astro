@@ -1,0 +1,20 @@
+---
+import Fig from '../Fig.astro';
+import data from '../../data/results.json';
+const rows = data.detection.ids.text as (string | null)[][];
+const y = (i: number) => 44 + i * 23;
+---
+<Fig n={2} h={334} alt="Twelve lines of a sample document. Each line is joined to the requirement chosen by the program. Ten are right. Two lines that mention a standard or another requirement are taken for new requirements.">
+  <Fragment slot="art">
+    <text x="0" y="16" class="h">Line of the document</text><text x="560" y="16" class="h">Requirement found</text>
+    {rows.map(([line, wanted, got], i) => { const ok = wanted === got; const start = got && (i === 0 || rows[i - 1][2] !== got); return <g>
+      {!ok && <rect x="-4" y={y(i) - 15} width="764" height="21" class="tsun" />}
+      <text x="0" y={y(i)} class={wanted ? '' : 's'} style="font-size:13px">{line}</text>
+      {got && <path d={`M540 ${y(i) - 13}V${y(i) + 5}`} class={`l ${ok ? 'grid' : 'sun'}`} style="stroke-width:4;stroke-linecap:butt" />}
+      {start && <text x="560" y={y(i)} class={`code ${ok ? 'gridt' : 'sunt'}`} style="font-weight:600">{got}</text>}
+      {!ok && <text x="760" y={y(i)} class="s e">mistake</text>}{!got && <text x="560" y={y(i)} class="s">none</text>}
+    </g>; })}
+    <text x="0" y="328" class="s">Two mistakes: a standard and a reference to another requirement look like new IDs.</text>
+  </Fragment>
+  <slot />
+</Fig>

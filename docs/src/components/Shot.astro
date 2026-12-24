@@ -1,0 +1,8 @@
+---
+// A screenshot with a numbered caption.
+const { n, src, alt, fr } = Astro.props;
+---
+<figure class="fig not-content" id={`fig-${n}`}>
+  <img class="shot" src={src.src} width={src.width} height={src.height} loading="lazy" alt={Astro.currentLocale === 'fr' ? fr : alt} />
+  <figcaption><b>Figure {n}.</b> <slot /></figcaption>
+</figure>

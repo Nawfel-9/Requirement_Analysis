@@ -1,0 +1,34 @@
+---
+title: Cas de test
+description: D’une exigence à un test relu, et qui peut le voir.
+---
+import Life from '../../../../components/figures/Life.astro';
+
+Une exigence n'est utile que si quelqu'un peut vérifier que le système la respecte. Pour chaque exigence, le programme écrit un ou plusieurs cas de test : un titre, des étapes à suivre et le résultat attendu.
+
+<Life>Un cas de test, de sa création à son export.</Life>
+
+Un modèle de langage les écrit, avec des conseils qui dépendent du type d'exigence : une exigence de sûreté demande de simuler des pannes, une exigence d'interface de vérifier l'écran. Si le modèle ne répond pas, des gabarits simples sont utilisés.
+
+On peut aussi écrire des tests à la main.
+
+## Rien ne se perd en route
+
+Chaque test appartient à une exigence, et la base de données refuse un test qui n'en a pas. On en tire deux listes utiles :
+
+- les exigences qui **n'ont pas encore de test** ;
+- pour un test raté, l'exigence exacte et sa place dans le document.
+
+## Qui peut voir quoi
+
+Chaque utilisateur a des conversations séparées, avec ses documents, ses exigences et ses tests. Le programme vérifie le propriétaire à chaque requête.
+
+Cette vérification manquait pour les cas de test. Une personne ayant un compte et connaissant les identifiants d'un test, longs et aléatoires, pouvait le lire, le modifier ou le supprimer. C'est corrigé, et un test automatique fait essayer chacune de ces actions à un second utilisateur.
+
+## Points d'attention
+
+| Comportement | Conséquence |
+|---|---|
+| Générer à nouveau tous les tests supprime ceux écrits par le modèle | **Les tests approuvés et modifiés sont perdus** ; seuls ceux écrits à la main restent |
+| Modifier un test approuvé le laisse approuvé | Le nouveau texte n'a pas été relu |
+| Le fichier CSV ne contient pas le statut | Les tests rejetés sont exportés comme les autres |

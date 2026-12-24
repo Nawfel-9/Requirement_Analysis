@@ -1,0 +1,30 @@
+---
+title: Code et API
+description: Où se trouve chaque partie, et les adresses principales de l’API.
+---
+
+| Chemin | Contenu |
+|---|---|
+| `api/app/routers/ingest.py` | lit les fichiers et trouve les exigences |
+| `api/app/routers/qa.py` | recherche et réponses |
+| `api/app/routers/tests.py` | cas de test, couverture, export CSV |
+| `api/app/llm_client.py` | requêtes à Mistral ; l’endroit où ajouter un autre fournisseur |
+| `api/migrations/` | schéma de la base de données |
+| `assets/id_patterns.yaml` | formes des numéros d’exigence |
+| `assets/automotive_types.yaml` | types et leurs mots-clés |
+| `makerkit-ui/apps/web/` | site (Next.js), construit sur MakerKit Lite |
+
+## Adresses principales
+
+| Adresse | Rôle |
+|---|---|
+| `POST /ingest` | envoie un document ; le travail continue en arrière-plan |
+| `GET /conversations` | documents de l’utilisateur, avec `ready` quand le travail est fini |
+| `POST /qa` | pose une question ; la réponse arrive mot à mot |
+| `POST /generate-tests` | écrit les cas de test |
+| `GET /generate-tests/coverage` | exigences sans test |
+| `GET /generate-tests/export/tests.csv` | export |
+
+Chaque requête demande le jeton Supabase de l’utilisateur, et la plupart l’en-tête `x-conversation-id`. La liste complète est à `http://localhost:8000/docs` quand l’API tourne.
+
+Plus de détails : [notes techniques, en anglais](https://github.com/Nawfel-9/Requirement_Analysis/blob/main/docs/rag-backend.md) et [rapport d’origine](https://github.com/Nawfel-9/Requirement_Analysis/blob/main/docs/report.pdf).

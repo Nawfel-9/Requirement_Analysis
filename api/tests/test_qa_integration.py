@@ -2,11 +2,13 @@
 """
 Integration tests for the QA router (vector search + chat).
 """
-import pytest
 import json
+
+import numpy as np
+import pytest
 from httpx import AsyncClient
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.models import ChatMessage, Conversation, Requirement
 from .conftest import needs_postgres
@@ -75,3 +77,20 @@ async def test_qa_vector_search_ranks_by_meaning(client, headers):
     events = await ask(client, headers, query="how do brakes behave on wet roads", use_llm=False)
     assert events[0]["citations"][0]["req_id"] == "REQ-002"
     assert len(events[0]["citations"]) == 3
+
+
+@needs_postgres
+async def test_qa_search_misses_nothing_in_a_large_document(client, headers, test_db, test_conversation):
+    """The approximate index returned about 40 of 200 requirements here."""
+    from app.models import Embedding
+    rng = np.random.default_rng(0)
+    requirements = [Requirement(conversation_id=test_conversation.id, req_id=f"BIG-{i}", text="Text") for i in range(500)]
+    test_db.add_all(requirements)
+    await test_db.flush()
+    test_db.add_all([Embedding(conversation_id=test_conversation.id, requirement_id=r.id, model_name="m",
+                               embedding=rng.normal(size=1024).tolist()) for r in requirements])
+    await test_db.commit()
+    # PostgreSQL chooses the index by itself when other conversations are in the table
+    await test_db.execute(text("SET enable_sort = off"))
+    events = await ask(client, headers, query="anything", use_llm=False, top_k=200, use_reranking=False)
+    assert len(events[0]["citations"]) == 200

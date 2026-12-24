@@ -1,0 +1,24 @@
+---
+import { translateArt } from './translate';
+import { altFr } from './figures/labels';
+const { n, alt, w = 760, h, top = 0 } = Astro.props;
+const fr = Astro.currentLocale === 'fr';
+const raw = await Astro.slots.render('art');
+const art = fr ? translateArt(raw, n) : raw;
+const label = fr ? altFr[n] : alt;
+---
+<figure class="fig not-content" id={`fig-${n}`}>
+  <div class="art" tabindex="0" role="group" aria-label={`Figure ${n}`}>
+    <svg viewBox={`0 ${top} ${w} ${h - top}`} role="img" aria-label={label}>
+      <defs>
+        {[['a', 'var(--ink)'], ['as', 'var(--sun)'], ['ag', 'var(--grid)']].map(([id, c]) => (
+          <marker id={`${id}${n}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M1 1.2 9 5 1 8.8 3 5z" fill={c} />
+          </marker>
+        ))}
+      </defs>
+      <Fragment set:html={art} />
+    </svg>
+  </div>
+  <figcaption><b>Figure {n}.</b> <slot /></figcaption>
+</figure>

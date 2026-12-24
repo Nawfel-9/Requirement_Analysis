@@ -1,0 +1,28 @@
+---
+title: Reading requirements with a language model
+description: Requirements, answers with citations and test cases from technical documents.
+---
+import Overview from '../../components/figures/Overview.astro';
+
+<p class="byline">Naoufal El Khamkhoumi · supervised by Prof. I. Hassani and Prof. T. Masrour</p>
+
+<p class="abstract">A car or an aircraft is described by thousands of requirements: short sentences that say what the system must do. Each one must be found, understood and tested. ReqAI extracts them from documents, answers questions about them, and proposes test cases, always keeping the link to the original text.</p>
+
+<Overview>What the program does with a document.</Overview>
+
+## Main results
+
+| Question | Answer |
+|---|---|
+| Are the requirements found? | All 14 of them in three small sample documents, with two false ones. |
+| Does the search miss any? | Not any more. It lost over 70% of them in large documents; this is now corrected. |
+| Is one user's data hidden from the others? | Yes, since a correction described in [Test cases](./report/tests/#who-can-see-what). |
+| Are the answers and tests good? | Not measured. This needs a Mistral key and experts to judge them. |
+
+**The text of the documents is sent to Mistral AI and stored in Supabase.** Do not use confidential documents without permission.
+
+## Where to start
+
+- To see how a document becomes a list, read [From document to requirements](./report/extraction/).
+- To understand the answers, go to [Questions and answers](./report/search/).
+- To run it, open [Install and run](./guide/install/).

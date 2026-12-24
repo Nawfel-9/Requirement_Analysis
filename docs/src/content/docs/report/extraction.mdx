@@ -1,0 +1,35 @@
+---
+title: From document to requirements
+description: How requirements are found, sorted and linked to their source.
+---
+import Detection from '../../../components/figures/Detection.astro';
+
+The program accepts PDF, Word, text and Markdown files. It reads them line by line, and remembers the page, paragraph or line of each piece of text.
+
+## Finding the requirements
+
+Most technical documents number their requirements. The program looks for the usual forms: `REQ-001`, `FSR-1.2`, `HMI-7`, or a section number such as `3.1.1` at the start of a line. A line with a number starts a requirement, and the lines that follow belong to it.
+
+If a line has no number, the words *shall*, *should*, *must* and *may* show that it states a requirement. It then receives a number such as `AUTO-0001`. If nothing at all is found, a language model looks at the beginning of the document and proposes a pattern.
+
+<Detection>Result on a small sample document written for this test. Color bars group the lines of one requirement.</Detection>
+
+| Sample document | Requirements | Found | False |
+|---|---|---|---|
+| With numbers | 6 | 6 | 2 |
+| With section numbers | 4 | 4 | 0 |
+| Without numbers | 4 | 4 | 0 |
+
+These documents are short and were written for the project. They check that the rules work, not how often real documents break them.
+
+## Sorting them
+
+| Information | How it is obtained |
+|---|---|
+| Priority | *shall* and *must* mean mandatory, *should* recommended, *may* optional |
+| Type | keywords for 12 automotive types, such as functional safety, diagnostics or timing; otherwise functional |
+| Source | page, paragraph or line of the document |
+
+The patterns and keywords are in two text files, so the program can be adapted to another field without changing the code.
+
+No language model is used for this step when the document has numbers or words such as *shall*. The same document therefore always gives the same list.

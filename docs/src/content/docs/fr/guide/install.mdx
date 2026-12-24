@@ -1,0 +1,53 @@
+---
+title: Installer et lancer
+description: Préparer la base de données, l’API et le site.
+---
+
+Il faut Python 3.11, Node.js 18.18 ou plus récent, pnpm, un projet [Supabase](https://supabase.com) et une clé [Mistral AI](https://console.mistral.ai).
+
+## 1. Base de données
+
+Dans l’éditeur SQL de Supabase, exécutez dans l’ordre les trois fichiers de `api/migrations/`.
+
+## 2. API
+
+```bash
+git clone https://github.com/Nawfel-9/Requirement_Analysis
+cd Requirement_Analysis
+cp .env.example .env            # puis remplir les valeurs Mistral et Supabase
+cd api
+python -m venv venv
+source venv/bin/activate        # Windows : venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app.main:app --port 8000
+```
+
+Ou, avec Docker, `docker compose up api`.
+
+## 3. Site
+
+```bash
+cd makerkit-ui
+pnpm install
+cp apps/web/.env.example apps/web/.env.local   # puis remplir les valeurs Supabase
+pnpm dev
+```
+
+Ouvrez `http://localhost:3000`, créez un compte et importez un document.
+
+**Ne publiez jamais les fichiers `.env`.** Ils contiennent vos clés, et Git les ignore.
+
+## Tests
+
+```bash
+cd api
+pytest
+```
+
+Aucune clé n’est nécessaire : un petit remplaçant joue le rôle du modèle de langage. Pour tester aussi la recherche, donnez l’adresse d’une base PostgreSQL **vide** avec pgvector. Son contenu est effacé.
+
+```bash
+export TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost/empty_db
+pytest
+python ../docs/evaluation/evaluate.py     # mesures de ce rapport
+```

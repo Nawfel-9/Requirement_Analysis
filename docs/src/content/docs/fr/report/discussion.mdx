@@ -1,0 +1,28 @@
+---
+title: Discussion
+description: Ce qui est prouvé, ce qui ne l’est pas, et la suite.
+---
+
+## Ce que montre le projet
+
+Ce qui doit être exact n’a pas besoin d’un modèle de langage : trouver les exigences numérotées, relier les tests, vérifier les accès. Le modèle est réservé à ce que des règles ne savent pas faire : comprendre une question et rédiger. Ce partage rend le système plus digne de confiance, car **chaque phrase peut être rattachée à sa source**.
+
+Mesurer s’est aussi révélé plus utile que lire le code. La recherche semblait correcte et perdait en silence la plupart des exigences d’un grand document.
+
+## Limites
+
+| Limite | Effet |
+|---|---|
+| Qualité des réponses et des tests non mesurée | Taux d’erreur inconnu ; chaque résultat doit être lu |
+| Détection vérifiée sur trois documents courts | De vrais documents contiendront d’autres formes |
+| La mention d’une norme ou d’une autre exigence en commence une nouvelle | Fausses exigences à supprimer |
+| Recherche mesurée avec des vecteurs aléatoires | Elle prouve que rien n’est oublié, pas que le bon sens est trouvé |
+| Les pages scannées ne sont pas lues | Ces documents donnent une liste vide |
+| Modèles de numéros et mots-clés en anglais | Les autres langues demandent de nouveaux fichiers |
+
+## La suite
+
+1. **Créer un jeu de référence** : 50 questions sur un document public, avec les exigences qui y répondent, pour mesurer les réponses.
+2. **Distinguer mentions et définitions.** Un numéro en début de ligne définit une exigence ; au milieu d’une phrase, il en cite souvent une.
+3. **Protéger les tests approuvés** quand on génère à nouveau les tests.
+4. **Recalibrer la confiance** pour qu’un texte sans rapport soit proche de 0.

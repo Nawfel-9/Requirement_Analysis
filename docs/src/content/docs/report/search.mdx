@@ -1,0 +1,35 @@
+---
+title: Questions and answers
+description: How an answer is built, and what its confidence means.
+---
+import Search from '../../../components/figures/Search.astro';
+import Recall from '../../../components/figures/Recall.astro';
+import Confidence from '../../../components/figures/Confidence.astro';
+
+A language model has not read your document, and it is too long to be sent with every question. The program therefore finds the useful requirements first, and gives only those to the model. This method is called **retrieval-augmented generation**, or RAG.
+
+<Search>From a question to an answer. The scores and texts of this figure are an example.</Search>
+
+1. **Find.** Each requirement was turned into 1,024 numbers that represent its meaning. The question is too, and the closest requirements are kept.
+2. **Judge.** Closeness of meaning is not enough: a text can be about the same subject without answering. A model scores each requirement from 0 to 1.
+3. **Answer.** Another request writes the answer from the best ones, with instructions to cite their numbers and to say when the document does not contain the answer.
+
+The citations let the reader check the answer. This is necessary, because a model can still be wrong.
+
+## Not missing anything
+
+To go fast, databases offer an approximate index that compares the question with only a few texts. It is made for millions of texts, and it was used here by default.
+
+<Recall>Share of the 200 closest requirements that the search returns, on random vectors.</Recall>
+
+Up to 500 requirements, PostgreSQL did not use the index and the result was exact. From 1,000, it did, and **most requirements disappeared without any warning**. The index looks at about 40 texts, while the program asks for 200, and it also counts those of other documents.
+
+The search now compares every requirement of the document. For 4,000 requirements it takes 24 ms, far less than the answer of the model.
+
+## Reading the confidence
+
+Each citation shows a level of confidence: low, medium or high.
+
+<Confidence>Confidence computed from the similarity alone, before the model's score is added.</Confidence>
+
+The scale is generous. A text with no relation to the question already receives 0.62, and *medium* begins just above. The model's score then counts for 70% of the final value, which corrects this when it works. If this request fails, only the generous scale remains. **A medium confidence proves nothing by itself.**

@@ -1,0 +1,17 @@
+---
+import Fig from '../Fig.astro';
+---
+<Fig n={6} h={244} alt="Life of a test case. It is written by a model or a template and waits for a person, who approves it, rejects it, edits it or asks for another version. Approved tests are exported.">
+  <Fragment slot="art">
+    <rect x="0" y="70" width="150" height="60" rx="4" class="tgrid" /><text x="75" y="95" class="c" style="font-weight:600">Requirement</text><text x="75" y="115" class="s c">REQ-001</text>
+    <rect x="236" y="70" width="170" height="60" rx="4" class="box" /><text x="321" y="95" class="c" style="font-weight:600">Test to review</text><text x="321" y="115" class="s c">title, steps, expected result</text>
+    <rect x="560" y="24" width="150" height="50" rx="4" class="tgrid" /><text x="635" y="54" class="c gridt" style="font-weight:600">approved</text>
+    <rect x="560" y="126" width="150" height="50" rx="4" class="tsun" /><text x="635" y="156" class="c sunt" style="font-weight:600">rejected</text>
+    <path d="M156 100H228" class="l" marker-end="url(#a6)" /><text x="192" y="90" class="s c">model</text>
+    <path d="M412 88L552 52" class="l grid" marker-end="url(#ag6)" /><path d="M412 112L552 148" class="l sun" marker-end="url(#as6)" />
+    <path d="M286 64C270 20 372 20 356 62" class="l" marker-end="url(#a6)" /><text x="321" y="22" class="s c">edited by a person</text>
+    <path d="M286 136C270 180 372 180 356 138" class="l" marker-end="url(#a6)" /><text x="321" y="186" class="s c">written again, version + 1</text>
+    <text x="0" y="234">Nothing is approved without a person. All tests can be exported to a CSV file.</text>
+  </Fragment>
+  <slot />
+</Fig>

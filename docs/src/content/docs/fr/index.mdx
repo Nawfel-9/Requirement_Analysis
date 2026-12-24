@@ -1,0 +1,28 @@
+---
+title: Lire des exigences avec un modèle de langage
+description: Exigences, réponses avec sources et cas de test à partir de documents techniques.
+---
+import Overview from '../../../components/figures/Overview.astro';
+
+<p class="byline">Naoufal El Khamkhoumi · encadré par le Pr. I. Hassani et le Pr. T. Masrour</p>
+
+<p class="abstract">Une voiture ou un avion sont décrits par des milliers d'exigences : de courtes phrases qui disent ce que le système doit faire. Il faut trouver, comprendre et tester chacune d'elles. ReqAI les extrait des documents, répond à des questions à leur sujet et propose des cas de test, en gardant toujours le lien avec le texte d'origine.</p>
+
+<Overview>Ce que le programme fait d'un document.</Overview>
+
+## Résultats principaux
+
+| Question | Réponse |
+|---|---|
+| Les exigences sont-elles trouvées ? | Les 14 exigences de trois petits documents d'exemple, avec deux fausses en plus. |
+| La recherche en oublie-t-elle ? | Plus maintenant. Elle en perdait plus de 70 % dans les grands documents ; c'est corrigé. |
+| Les données d'un utilisateur sont-elles cachées aux autres ? | Oui, depuis une correction décrite dans [Cas de test](./report/tests/#qui-peut-voir-quoi). |
+| Les réponses et les tests sont-ils bons ? | Non mesuré. Il faudrait une clé Mistral et des experts pour en juger. |
+
+**Le texte des documents est envoyé à Mistral AI et stocké dans Supabase.** N'utilisez pas de documents confidentiels sans autorisation.
+
+## Par où commencer
+
+- Pour voir comment un document devient une liste, lisez [Du document aux exigences](./report/extraction/).
+- Pour comprendre les réponses, allez à [Questions et réponses](./report/search/).
+- Pour l'essayer, ouvrez [Installer et lancer](./guide/install/).

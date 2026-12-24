@@ -2,6 +2,8 @@
 """
 Integration tests for the test generation router.
 """
+from datetime import datetime
+
 import pytest
 from httpx import AsyncClient
 from uuid import UUID
@@ -212,4 +214,7 @@ async def test_other_user_cannot_read_or_change_tests(client, auth_headers, othe
     own = {**auth_headers, "x-conversation-id": str(test_conversation.id)}
     assert (await client.get(case_path, headers=own)).json()["title"] == "Secret test"
     assert (await client.put(case_path + "/approve", headers=own)).status_code == 200
+    await test_db.refresh(case)
+    assert case.meta["approved_by"] == str(test_conversation.user_id)
+    assert datetime.fromisoformat(case.meta["approved_at"]).year >= 2026
     assert (await client.delete(case_path, headers=own)).status_code == 200

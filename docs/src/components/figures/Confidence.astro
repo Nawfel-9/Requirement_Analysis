@@ -1,0 +1,17 @@
+---
+import Fig from '../Fig.astro';
+import data from '../../data/results.json';
+const c = data.confidence, X = (v: number) => 60 + v * 460, Y = (v: number) => 220 - v * 190;
+const path = 'M' + c.similarity.map((s, i) => `${X(s).toFixed(1)} ${Y(c.confidence[i]).toFixed(1)}`).join('L');
+---
+<Fig n={5} h={270} alt="Confidence shown as a function of the similarity. A similarity of 0, meaning unrelated, already gives 0.62. The label medium starts at a similarity of 0.08 and high at 0.59.">
+  <Fragment slot="art">
+    <rect x="60" y={Y(1)} width={X(c.high_from) - 60} height="190" class="tmodel" /><rect x={X(c.high_from)} y={Y(1)} width={X(1) - X(c.high_from)} height="190" class="tgrid" /><rect x="60" y={Y(1)} width={X(c.medium_from) - 60} height="190" class="tsun" />
+    {[0, 0.5, 1].map((v) => <g><path d={`M60 ${Y(v)}H520`} class={v ? 'l thin' : 'l'} /><text x="52" y={Y(v) + 4} class="s e">{v.toFixed(1)}</text></g>)}
+    <path d={path} class="l grid" style="stroke-width:2.6" /><circle cx={X(0)} cy={Y(c.confidence[0])} r="5" class="fsun" />
+    <text x={X(0.33)} y="204" class="c" style="font-weight:600">medium</text><text x={X(0.79)} y="204" class="c gridt" style="font-weight:600">high</text><text x={X(0.04)} y="204" class="c sunt" style="font-weight:600">low</text>
+    <text x="540" y={Y(c.confidence[0]) - 6}>An unrelated text</text><text x="540" y={Y(c.confidence[0]) + 12}>starts at 0.62.</text><path d={`M534 ${Y(c.confidence[0]) - 8}C440 ${Y(0.45)} 200 ${Y(0.42)} 74 ${Y(c.confidence[0]) + 6}`} class="l" marker-end="url(#a5)" />
+    {[0, 0.5, 1].map((v) => <text x={X(v)} y="240" class="s c">{v.toFixed(1)}</text>)}<text x="290" y="262" class="s c">similarity between the question and the requirement</text><text x="0" y="14" class="s">confidence shown</text>
+  </Fragment>
+  <slot />
+</Fig>

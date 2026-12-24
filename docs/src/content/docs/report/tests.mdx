@@ -1,0 +1,34 @@
+---
+title: Test cases
+description: From a requirement to a reviewed test, and who can see it.
+---
+import Life from '../../../components/figures/Life.astro';
+
+A requirement is only useful if someone can check that the system respects it. For each requirement, the program writes one or more test cases: a title, steps to follow and the expected result.
+
+<Life>A test case, from its creation to its export.</Life>
+
+A language model writes them, with advice that depends on the type of requirement: a safety requirement calls for simulated failures, an interface requirement for checks on the screen. If the model does not answer, simple templates are used.
+
+Tests can also be written by hand.
+
+## Nothing is lost on the way
+
+Each test belongs to one requirement, and the database refuses a test without one. This gives two useful lists:
+
+- the requirements that **have no test yet**;
+- for a failed test, the exact requirement and its place in the document.
+
+## Who can see what
+
+Each user has separate conversations, with their own documents, requirements and tests. The program checks the owner at each request.
+
+This check was missing for test cases. Anyone with an account who knew the identifiers of a test, which are long and random, could read it, change it or delete it. It is now corrected, and an automatic test makes a second user try each of these actions.
+
+## Points to watch
+
+| Behaviour | Consequence |
+|---|---|
+| Generating all the tests again deletes those written by the model | **Approved and edited tests are lost**; only those written by hand stay |
+| Editing an approved test leaves it approved | The new text has not been reviewed |
+| The CSV file does not contain the status | Rejected tests are exported like the others |

@@ -2,15 +2,12 @@
 
 Extracts requirements from documents, answers questions about them with citations, and generates test cases linked to each requirement.
 
-```mermaid
-flowchart LR
-    A[PDF, DOCX,<br>TXT, MD] --> B[Find requirements<br>and their IDs]
-    B --> C[Classify and<br>store with source]
-    C --> D[Search by meaning]
-    D --> E[Answer that<br>cites the IDs]
-    C --> F[Test cases<br>to review]
-    F --> G[CSV export and<br>coverage]
-```
+**[Read the project report](https://nawfel-9.github.io/Requirement_Analysis/)** · [Lire le rapport en français](https://nawfel-9.github.io/Requirement_Analysis/fr/)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
+  <img src="docs/preview-light.png" alt="A document becomes a list of requirements, used to answer a question with citations and to write a test case">
+</picture>
 
 | Step | How it works |
 |---|---|
@@ -69,6 +66,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost/empty_db pytest
 ## Limits
 
 - The quality of the answers and of the generated tests has not been measured.
+- Generating the tests again deletes the approved ones, except those written by hand.
 - A sentence that mentions another ID ("as stated in REQ-001") is taken for a new requirement.
 - Scanned PDFs are not read, and complex tables may be read badly.
 - The patterns and keywords are in English. They can be changed in `assets/`.
@@ -81,7 +79,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost/empty_db pytest
 | `api/migrations/` | database schema |
 | `assets/` | ID patterns and keywords |
 | `makerkit-ui/apps/web/` | website (Next.js) |
-| `docs/` | [technical notes](docs/rag-backend.md) and [report in French](docs/report.pdf) |
+| `docs/` | source of the report, [technical notes](docs/rag-backend.md), [original report in French](docs/report.pdf) |
 
 The API describes its own endpoints at `http://localhost:8000/docs`.
 

@@ -1,0 +1,94 @@
+/* Report typography: STIX Two (the face of scientific journals) for reading,
+   IBM Plex Sans for navigation and figure labels. */
+:root {
+  --sl-font: 'STIX Two Text Variable', Georgia, serif;
+  --sl-font-mono: 'IBM Plex Mono', monospace;
+  --ui: 'IBM Plex Sans Variable', system-ui, sans-serif;
+  --sl-content-width: 47.5rem;
+  --sl-sidebar-width: 17rem;
+  --sl-line-height: 1.65;
+  --sl-text-body: 1.125rem;
+
+  --sl-color-accent-low: #13304d;
+  --sl-color-accent: #a3b3ea;
+  --sl-color-accent-high: #a3b3ea;
+  --sl-color-black: #0f1620;
+  --sl-color-gray-6: #172130;
+  --sl-color-gray-5: #28364a;
+  --sl-color-gray-4: #44566f;
+  --sl-color-gray-3: #8b9bb1;
+  --sl-color-gray-2: #c5cfdb;
+  --sl-color-gray-1: #e9eef4;
+
+  --ink: #dfe7f0; --ink-2: #9cacc0; --rule: #3a4b62; --paper: #0f1620; --panel: #172130;
+  --sun: #f58aa3; --sun-soft: #f58aa338; --grid: #a3b3ea; --grid-soft: #a3b3ea33; --model-soft: #ffffff0f;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #dcebf8;
+  --sl-color-accent: #4a5a8f;
+  --sl-color-accent-high: #4a5a8f;
+  --sl-color-black: #ffffff;
+  --sl-color-gray-7: #f6f8fa;
+  --sl-color-gray-6: #edf1f5;
+  --sl-color-gray-5: #ccd5df;
+  --sl-color-gray-4: #8594a6;
+  --sl-color-gray-3: #526073;
+  --sl-color-gray-2: #263445;
+  --sl-color-gray-1: #182434;
+  --sl-color-white: #101b29;
+
+  --ink: #17263a; --ink-2: #55657a; --rule: #b9c5d2; --paper: #ffffff; --panel: #f6f8fa;
+  --sun: #be3455; --sun-soft: #be34552b; --grid: #4a5a8f; --grid-soft: #4a5a8f26; --model-soft: #17263a0a;
+}
+
+/* Navigation speaks in the sans face */
+header.header, nav.sidebar, .right-sidebar, mobile-starlight-toc, .pagination-links, footer .meta { font-family: var(--ui); }
+.site-title { font-weight: 600; color: var(--sl-color-white); }
+nav.sidebar a[aria-current='page'] { background: none; color: var(--sl-color-text-accent); font-weight: 600; box-shadow: inset 2px 0 0 var(--sun); border-radius: 0; outline-offset: -2px; }
+
+.sl-markdown-content h2, .sl-markdown-content h3, h1#_top { font-weight: 600; letter-spacing: -0.005em; text-wrap: balance; }
+h1#_top { font-size: 2.6rem; line-height: 1.1; }
+.sl-markdown-content h2 { font-size: 1.75rem; margin-top: 2.75rem; }
+.sl-markdown-content h3 { font-size: 1.3rem; font-style: italic; margin-top: 2rem; }
+.sl-markdown-content :is(code):not(pre code) { font-size: 0.82em; background: none; padding: 0; color: var(--sl-color-text-accent); overflow-wrap: anywhere; }
+
+/* Tables: journal style, horizontal rules only */
+.sl-markdown-content table { display: table; width: 100%; border-collapse: collapse; font-family: var(--ui); font-size: 0.92rem; line-height: 1.45; border-block: 1.5px solid var(--ink); }
+.sl-markdown-content :is(th, td) { padding: 0.5rem 0.75rem; border: 0; border-bottom: 1px solid var(--sl-color-gray-5); vertical-align: top; }
+.sl-markdown-content :is(th, td):first-child { padding-inline-start: 0; }
+.sl-markdown-content :is(th, td):last-child { padding-inline-end: 0; }
+.sl-markdown-content th { font-weight: 600; border-bottom-color: var(--ink); }
+.sl-markdown-content tr:last-child td { border-bottom: 0; }
+.sl-markdown-content td { font-variant-numeric: tabular-nums; }
+
+/* Figures */
+.fig { margin: 2.25rem 0 !important; }
+.fig .art { overflow-x: auto; }
+.fig svg { display: block; width: 100%; min-width: 620px; height: auto; font-family: var(--ui); color: var(--ink); }
+.fig figcaption { margin-top: 0.85rem; padding-top: 0.6rem; border-top: 1px solid var(--rule); font-size: 1rem; line-height: 1.5; color: var(--sl-color-gray-2); }
+.fig figcaption b { font-weight: 650; color: var(--sl-color-white); }
+.fig text { fill: var(--ink); font-size: 13px; }
+.fig .s { fill: var(--ink-2); font-size: 12px; }
+.fig .h { font-size: 14px; font-weight: 600; }
+.fig .m { font-family: 'STIX Two Text Variable', serif; font-style: italic; font-size: 17px; }
+.fig .mr { font-family: 'STIX Two Text Variable', serif; font-size: 17px; }
+.fig .p { font-family: 'STIX Two Text Variable', serif; font-weight: 650; font-size: 16px; }
+.fig .sunt { fill: var(--sun); } .fig .gridt { fill: var(--grid); }
+.fig .c { text-anchor: middle; } .fig .e { text-anchor: end; }
+.fig .l { fill: none; stroke: var(--ink); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.fig .thin { stroke-width: 0.8; stroke: var(--rule); }
+.fig .dash { stroke-dasharray: 4 4; }
+.fig .sun { stroke: var(--sun); stroke-width: 1.7; } .fig .grid { stroke: var(--grid); stroke-width: 1.7; }
+.fig .fsun { fill: var(--sun); } .fig .fgrid { fill: var(--grid); }
+.fig .tsun { fill: var(--sun-soft); } .fig .tgrid { fill: var(--grid-soft); } .fig .tmodel { fill: var(--model-soft); }
+.fig .box { fill: var(--paper); stroke: var(--ink); stroke-width: 1.3; }
+
+/* Equations and the summary page */
+.eq { margin: 1.5rem 0; overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+.eq .katex-display { margin: 0; }
+.abstract { font-size: 1.25rem; line-height: 1.6; }
+@media (max-width: 40rem) { h1#_top { font-size: 2.1rem; } .abstract { font-size: 1.15rem; } .tablewrap, .sl-markdown-content table { display: block; overflow-x: auto; } }
+.byline { font-family: var(--ui); font-size: 1rem; color: var(--sl-color-gray-3); }
+.fig img.shot { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--rule); }
+.fig .good { stroke: var(--grid); } .fig .bad { stroke: var(--sun); }
+.fig .code { font-family: 'IBM Plex Mono', monospace; font-size: 12px; }

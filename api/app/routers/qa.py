@@ -20,6 +20,21 @@ from uuid import UUID
 
 router = APIRouter(prefix="/qa", tags=["qa"])
 
+# MATERIALIZED makes PostgreSQL compare every requirement of the conversation. Without it, a
+# large conversation uses the approximate index, which looks at about 40 rows and then
+# filters them: most of the results asked for are missing.
+VECTOR_SEARCH = text("""
+    WITH mine AS MATERIALIZED (
+        SELECT requirement_id, embedding FROM embeddings WHERE conversation_id = :conv_id
+    )
+    SELECT r.id, r.req_id, r.text, r.rtype_primary, r.priority,
+           1 - (mine.embedding <=> CAST(:embedding AS vector)) AS similarity
+    FROM mine
+    JOIN requirements r ON r.id = mine.requirement_id
+    ORDER BY mine.embedding <=> CAST(:embedding AS vector)
+    LIMIT :top_k
+""")
+
 class ChatTurn(BaseModel):
     role: str
     content: str
@@ -253,18 +268,8 @@ async def qa(
         # Retrieve more candidates for re-ranking
         retrieve_k = body.top_k * 2 if body.use_reranking else body.top_k
         
-        query_sql = text("""
-            SELECT r.id, r.req_id, r.text, r.rtype_primary, r.priority,
-                   1 - (e.embedding <=> CAST(:embedding AS vector)) as similarity
-            FROM embeddings e
-            JOIN requirements r ON r.id = e.requirement_id
-            WHERE e.conversation_id = :conv_id
-            ORDER BY e.embedding <=> CAST(:embedding AS vector)
-            LIMIT :top_k
-        """)
-        
         result = await db.execute(
-            query_sql, 
+            VECTOR_SEARCH, 
             {
                 "conv_id": str(conv_id), 
                 "top_k": retrieve_k,
